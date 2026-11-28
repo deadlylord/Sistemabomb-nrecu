@@ -1,4 +1,5 @@
 import { useViewFilter } from '../services/viewFilters';
+import { purchaseBatchDraftKey, loadPurchaseBatchDraft, savePurchaseBatchDraft, clearPurchaseBatchDraft, type BatchPurchaseDraftItem } from '../services/purchaseBatchDraft';
 
 import React, { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
 import { Purchase, Product, Category, Store } from '../types';
@@ -29,16 +30,7 @@ interface PurchasesViewProps {
   isFullHistoryLoaded?: boolean;
 }
 
-interface BatchPurchaseItem {
-    id: string;
-    productId?: string;
-    productName: string;
-    imageUrl?: string;
-    categoryId: string;
-    isNew: boolean;
-    supplier: string;
-    storeEntries: Record<string, { quantity: string; cost: string; price: string; }>;
-}
+type BatchPurchaseItem = BatchPurchaseDraftItem;
 
 type HistorySortKey = 'createdAt' | 'productName' | 'supplier' | 'storeId' | 'quantity' | 'totalCost';
 
@@ -50,10 +42,14 @@ const toYYYYMMDD = (date: Date) => {
 };
 
 const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchases, inventory, allInventoryForSearch, categories, stores, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
+  const draftCompanyId = warehouseAccess?.companyId || stores.find(s => s.id === currentStoreId)?.companyId || stores[0]?.companyId || 'default';
+  const batchDraftKey = purchaseBatchDraftKey(draftCompanyId, warehouseAccess?.userId);
+  const initialDraft = useRef(loadPurchaseBatchDraft(batchDraftKey, stores, currentStoreId));
+
   const [productSearch, setProductSearch] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [activeStoreIds, setActiveStoreIds] = useState<string[]>([currentStoreId]);
-  const [globalSupplier, setGlobalSupplier] = useState('');
+  const [activeStoreIds, setActiveStoreIds] = useState<string[]>(() => initialDraft.current?.activeStoreIds || [currentStoreId]);
+  const [globalSupplier, setGlobalSupplier] = useState(() => initialDraft.current?.globalSupplier || '');
   const [showGlobalSupplierSuggestions, setShowGlobalSupplierSuggestions] = useState(false);
   const [itemSupplierSearchId, setItemSupplierSearchId] = useState<string | null>(null);
   
@@ -76,9 +72,29 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
   const [historySortConfig, setHistorySortConfig] = useState<{ key: HistorySortKey, direction: 'asc' | 'desc' }>({ key: 'createdAt', direction: 'desc' });
   const [successMessage, setSuccessMessage] = useState('');
 
-  const [batchItems, setBatchItems] = useState<BatchPurchaseItem[]>([]);
+  const [batchItems, setBatchItems] = useState<BatchPurchaseItem[]>(() => initialDraft.current?.batchItems || []);
+  const [restoredDraftBanner, setRestoredDraftBanner] = useState(() => !!(initialDraft.current && initialDraft.current.batchItems.length > 0));
   const [isProcessingBatch, setIsProcessingBatch] = useState(false);
   const processingBatch = useRef(false);
+
+  useEffect(() => {
+    if (batchItems.length === 0) {
+      clearPurchaseBatchDraft(batchDraftKey);
+      setRestoredDraftBanner(false);
+      return;
+    }
+    savePurchaseBatchDraft(batchDraftKey, { batchItems, activeStoreIds, globalSupplier });
+  }, [batchDraftKey, batchItems, activeStoreIds, globalSupplier]);
+
+  useEffect(() => {
+    if (batchItems.length === 0 || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [batchItems.length]);
   const [warehousePurchases, setWarehousePurchases] = useState<Purchase[]>([]);
   const [warehouseModal, setWarehouseModal] = useState<{ storeId: string; purchases: Purchase[]; initialSelectedIds?: string[] } | null>(null);
   const [selectedHistoryIds, setSelectedHistoryIds] = useState<Set<string>>(new Set());
@@ -783,7 +799,12 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
               <div className="p-5 bg-accent text-white flex flex-col md:flex-row justify-between items-center gap-4">
                   <div className="flex items-center gap-3">
                       <div className="bg-white/20 p-2 rounded-lg"><PlusIcon className="w-6 h-6" /></div>
-                      <h3 className="text-xl font-black uppercase tracking-widest">Lote en Preparación ({batchItems.length})</h3>
+                      <div>
+                          <h3 className="text-xl font-black uppercase tracking-widest">Lote en Preparación ({batchItems.length})</h3>
+                          {restoredDraftBanner && (
+                            <p className="text-[11px] font-bold text-white/90">Borrador recuperado automáticamente</p>
+                          )}
+                      </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-6">
                       {activeStoreIds.map(sid => (

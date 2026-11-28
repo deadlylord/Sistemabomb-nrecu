@@ -315,4 +315,60 @@ test('PurchasesView history shows persistent Bodega, Parcial and En Tienda indic
   }
 });
 
+test('PurchasesView restores unfinished batch draft after accidental close and clears it on Limpiar Lote', async () => {
+  const prevLocal = globalThis.localStorage;
+  const storeMap = new Map();
+  globalThis.localStorage = {
+    getItem: k => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, v),
+    removeItem: k => storeMap.delete(k),
+  };
+  const draftKey = 'vestika:purchaseBatchDraft:co:u1';
+  storeMap.set(draftKey, JSON.stringify({
+    batchItems: [{
+      id: 'draft-1',
+      productId: 'p1',
+      productName: 'Buzo Recuperado',
+      categoryId: 'c1',
+      isNew: false,
+      supplier: 'Marca X',
+      storeEntries: {
+        st: { quantity: '3', cost: '20000', price: '45000' },
+      },
+    }],
+    activeStoreIds: ['st'],
+    globalSupplier: 'Marca X',
+    updatedAt: Date.now(),
+  }));
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(PurchasesView, {
+        warehouseAccess: { userId: 'u1', companyId: 'co', storeIds: new Set(['st']) },
+        purchases: [],
+        inventory: [],
+        categories: [{ id: 'c1', name: 'Ropa' }],
+        stores: [{ id: 'st', companyId: 'co', name: 'Sede Norte' }],
+        currentStoreId: 'st',
+        onMultiStorePurchase: async () => [],
+        onUpdatePurchase: async () => {},
+        onDeletePurchase: () => {},
+        onUpdateProduct: async () => {},
+      }));
+    });
+    const rendered = textOf(renderer.toJSON());
+    assert.match(rendered, /Borrador recuperado automáticamente/);
+    assert.match(rendered, /Buzo Recuperado/);
+    assert.match(rendered, /Total Lote \(3 uds\)/);
+
+    const clearBtn = renderer.root.findAllByType('button').find(b => textOf(b).includes('Limpiar Lote'));
+    await act(async () => clearBtn.props.onClick());
+    assert.equal(storeMap.has(draftKey), false);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+    globalThis.localStorage = prevLocal;
+  }
+});
+
 test.after(async () => rm(dir, { recursive: true, force: true }));
