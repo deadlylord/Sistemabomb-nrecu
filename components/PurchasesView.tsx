@@ -289,6 +289,21 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
       return totals;
   }, [batchItems, activeStoreIds]);
 
+  const { batchGrandTotal, batchTotalUnits } = useMemo(() => {
+      let grandTotal = 0;
+      let totalUnits = 0;
+      batchItems.forEach(item => {
+          Object.entries(item.storeEntries).forEach(([sid, entry]) => {
+              if (!activeStoreIds.includes(sid)) return;
+              const q = parseInt((entry as any)?.quantity) || 0;
+              const c = parseFloat((entry as any)?.cost) || 0;
+              totalUnits += q;
+              grandTotal += q * c;
+          });
+      });
+      return { batchGrandTotal: grandTotal, batchTotalUnits: totalUnits };
+  }, [batchItems, activeStoreIds]);
+
   const handleProcessBatch = async () => {
     if (processingBatch.current || batchItems.length === 0) return;
     for (const item of batchItems) {
@@ -770,13 +785,17 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                       <div className="bg-white/20 p-2 rounded-lg"><PlusIcon className="w-6 h-6" /></div>
                       <h3 className="text-xl font-black uppercase tracking-widest">Lote en Preparación ({batchItems.length})</h3>
                   </div>
-                  <div className="flex gap-6">
+                  <div className="flex flex-wrap items-center gap-6">
                       {activeStoreIds.map(sid => (
                           <div key={sid} className="text-center border-l border-white/20 pl-6">
                               <p className="text-[10px] font-bold uppercase opacity-70">{stores.find(s => s.id === sid)?.name}</p>
                               <p className="text-xl font-black">{formatCOP(totalsByStore[sid])}</p>
                           </div>
                       ))}
+                      <div className="text-center bg-white/15 rounded-xl px-4 py-1.5 border border-white/25">
+                          <p className="text-[10px] font-black uppercase tracking-wider opacity-90">Total Lote ({batchTotalUnits} uds)</p>
+                          <p className="text-xl font-black">{formatCOP(batchGrandTotal)}</p>
+                      </div>
                   </div>
               </div>
 
@@ -902,7 +921,11 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
 
               <div className="p-6 bg-gray-50 dark:bg-gray-900 border-t dark:border-gray-800 flex flex-col sm:flex-row justify-between items-center gap-6">
                     <button onClick={() => setBatchItems([])} className="text-gray-400 font-bold text-xs hover:text-red-500 uppercase tracking-widest transition-colors">Limpiar Lote</button>
-                    <div className="flex gap-4">
+                    <div className="flex flex-col sm:flex-row items-center gap-4">
+                        <div className="text-center sm:text-right">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Lote ({batchTotalUnits} uds)</p>
+                            <p className="text-2xl font-black text-accent">{formatCOP(batchGrandTotal)}</p>
+                        </div>
                         <button onClick={handleProcessBatch} disabled={isProcessingBatch} className="bg-green-600 text-white font-black py-4 px-12 rounded-2xl hover:bg-green-700 transition-all shadow-xl shadow-green-600/30 active:scale-95 uppercase tracking-widest disabled:opacity-50 text-base">
                             {isProcessingBatch ? 'Procesando...' : 'FINALIZAR COMPRA DE LOTE'}
                         </button>
