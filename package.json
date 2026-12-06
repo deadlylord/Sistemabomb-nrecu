@@ -15,7 +15,6 @@
     "test:staging:emulator": "npx --yes firebase-tools@15.34.0 emulators:exec --config firebase.staging.emulator.json --only firestore --project demo-vestika-identity \"node --test tests/firestore/stagingIdentity.test.mjs tests/firestore/stagingSecurityHardening.test.mjs tests/firestore/businessSummary.test.mjs tests/firestore/warehouse.test.mjs tests/firestore/serverTransferApproval.test.mjs tests/firestore/inventoryVerificationCutoff.test.mjs tests/firestore/dashboardActivity.test.mjs tests/firestore/financialSecurity.test.mjs tests/firestore/onlineLedger.test.mjs\""
   },
   "dependencies": {
-    "@google/genai": "^1.15.0",
     "@resvg/resvg-js": "^2.6.2",
     "firebase": "^12.2.1",
     "html5-qrcode": "^2.3.8",
