@@ -90,3 +90,24 @@ test('staging storage rules isolate companies, whitelist raster images, deny cli
   assert.ok(storageService.includes("imageFile.type === 'image/svg+xml'"));
   assert.ok(storageService.includes('companies/${safeCompany}/product_images/'));
 });
+
+test('product image create, replace, and delete flows never call deleteObject and remain compatible with staging Storage rules', async () => {
+  const editImageModal = await readFile(new URL('../components/EditProductImageModal.tsx', import.meta.url), 'utf8');
+  const editProductModal = await readFile(new URL('../components/EditProductModal.tsx', import.meta.url), 'utf8');
+  const addProductForm = await readFile(new URL('../components/AddProductForm.tsx', import.meta.url), 'utf8');
+  const storageService = await readFile(new URL('../services/storageService.ts', import.meta.url), 'utf8');
+
+  for (const [name, src] of [
+    ['EditProductImageModal.tsx', editImageModal],
+    ['EditProductModal.tsx', editProductModal],
+    ['AddProductForm.tsx', addProductForm],
+    ['storageService.ts', storageService],
+  ]) {
+    assert.equal(src.includes('deleteObject'), false, `${name} must not depend on client Storage deleteObject`);
+  }
+  // Deleting an image clears imageUrl in Firestore without deleting Storage objects
+  assert.ok(editImageModal.includes("imageUrl: ''"));
+  // Replacing/creating always writes a new timestamped JPEG object
+  assert.ok(storageService.includes('Date.now()'));
+  assert.ok(storageService.includes("contentType: blob.type || 'image/jpeg'"));
+});
