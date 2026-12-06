@@ -23,26 +23,26 @@ Orientación verificada en `staging` el 2026-12-06 (`1.1.227`). **No sustituye l
 - `components/InventoryTransferView.tsx`: traslados entre sedes (CRÍTICO).
 - `components/InventoryVerificationModal.tsx`, `components/DetailedInventoryVerificationModal.tsx`: verificación y conteo.
 - `components/AddProductForm.tsx`, `components/EditProductModal.tsx`: formularios de productos.
-- `components/TagScanningView.tsx`, `components/LabelConfigPanel.tsx`, `components/LabelPrintModal.tsx`: escaneo y etiquetas.
+- `components/TagScanningView.tsx`, `components/LabelConfigPanel.tsx`, `components/LabelPrintModal.tsx`, `services/safeHtml.ts`: escaneo, etiquetas térmicas y sanitización HTML/Markdown (`components/MarkdownText.tsx`).
 
 ## Finanzas, gestión y reportes
-- `components/FinancialReconciliationView.tsx`: conciliación y libro de caja (CRÍTICO).
-- `components/DashboardView.tsx`, `components/BusinessOverview.tsx`, `components/CeoCenterView.tsx`, `components/SmartAccountantView.tsx`, `components/ReportsView.tsx`: paneles, contabilidad IA e informes.
+- `components/FinancialReconciliationView.tsx`, `services/useFinancialLedger.ts`: conciliación y libro de caja (CRÍTICO).
+- `components/DashboardView.tsx`, `components/BusinessOverview.tsx`, `components/CeoCenterView.tsx`, `components/SmartAccountantView.tsx`, `components/ReportsView.tsx`: paneles, contabilidad IA e informes (`services/geminiService.ts` → `functions/src/gemini.mjs`).
 - `components/PayrollView.tsx`, `components/ChristmasCommissionsView.tsx`: nómina y comisiones.
 - `components/PurchasesView.tsx`, `services/purchaseBatchDraft.ts`: compras y borrador automático de lote.
 - `components/DeveloperCenterView.tsx`: herramientas de desarrollo multiempresa.
 
 ## Firebase y entorno
 - `firebase.ts`, `services/firebaseConfig.ts`: inicialización y separación de entornos (CRÍTICO).
-- `firebase.json`, `firebase.staging.json`, `security/firestore.staging.rules`: configuración y reglas.
-- `tests/firestore/`: pruebas de reglas y emulador; las 8 sin `.local` corren con `npm run test:staging:emulator`.
+- `firebase.json`, `firebase.staging.json`, `security/firestore.staging.rules`, `security/storage.staging.rules`: configuración y reglas.
+- `tests/firestore/`: pruebas de reglas y emulador; las 9 sin `.local` corren con `npm run test:staging:emulator`.
 
 ## Comandos existentes en package.json de staging
 - `npm run lint`: TypeScript completo (`tsc --noEmit`); limpio (`0` errores) desde Fase 0.
 - `npm run build`: compila estilos y luego Vite.
-- `npm run test:performance`: ejecuta `tests/*.test.mjs` (101 archivos).
+- `npm run test:performance`: ejecuta `tests/*.test.mjs` (105 archivos).
 - `npm run test:staging:rules`: emulador y pruebas base de staging (`stagingIdentity` + `businessSummary`).
-- `npm run test:staging:emulator`: emulador y las 8 suites Firestore sin dependencia `.local` (`55` tests).
+- `npm run test:staging:emulator`: emulador y las 9 suites Firestore sin dependencia `.local`.
 - `npm run test:firestore:rules`: emulador sobre todos los archivos de `tests/firestore/` (incluye 2 tests dependientes de `.local`).
 
 Para una prueba Node focalizada, identificar primero el archivo exacto bajo `tests/` y ejecutar el comando apropiado para ese archivo; no inventar nombres.
