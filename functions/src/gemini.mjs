@@ -281,18 +281,6 @@ export async function geminiOperation(db, auth, input, deps = {}) {
     fail('permission-denied', 'Tu rol o empresa no tiene permiso para usar esta función de IA.');
   }
 
-  const consumeQuota = deps.consumeQuota || (async companyId => {
-    const key = createHash('sha256').update(`gemini:company:${companyId}`).digest('hex');
-    const ref = db.collection('aiRateLimits').doc(key);
-    await db.runTransaction(async tx => {
-      const snap = await tx.get(ref);
-      const next = nextAttempt(snap.exists ? snap.data() : null, Date.now(), RATE_LIMIT_PER_WINDOW);
-      tx.set(ref, { ...next, companyId, updatedAt: new Date().toISOString() });
-    });
-  });
-
-  await consumeQuota(actor.seller.companyId);
-
   const apiKey = deps.apiKey ?? process.env.GEMINI_API_KEY ?? '';
   if (!apiKey || !String(apiKey).trim()) {
     fail('failed-precondition', 'El asistente de IA aún no está configurado en el servidor.');
@@ -300,6 +288,24 @@ export async function geminiOperation(db, auth, input, deps = {}) {
 
   const model = deps.model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const built = buildGeminiPayload(input.action, input, actor.company.name);
+
+  const consumeQuota = deps.consumeQuota || (async companyId => {
+    const key = createHash('sha256').update(`gemini:company:${companyId}`).digest('hex');
+    const ref = db.collection('aiRateLimits').doc(key);
+    await db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      const next = nextAttempt(snap.exists ? snap.data() : null, Date.now(), RATE_LIMIT_PER_WINDOW);
+      tx.set(ref, {
+        ...next,
+        companyId,
+        expiresAt: new Date(next.windowStart + 600000).toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  });
+
+  await consumeQuota(actor.seller.companyId);
+
   const requestBody = {
     contents: built.contents,
     ...(built.systemInstruction ? { systemInstruction: built.systemInstruction } : {}),
@@ -317,6 +323,7 @@ export async function geminiOperation(db, auth, input, deps = {}) {
         'x-goog-api-key': String(apiKey).trim(),
       },
       body: JSON.stringify(requestBody),
+      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(45_000) : undefined,
     });
   } catch {
     fail('unavailable', 'No se pudo conectar con el servicio de IA. Intenta nuevamente.');

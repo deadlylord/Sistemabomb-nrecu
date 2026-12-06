@@ -123,6 +123,33 @@ test('hardened staging rules enforce multi-tenant/store isolation and immutable 
       await db.doc('sellers/legacy_leak').delete();
       await assertSucceeds(getDocs(query(collection(sellerClient, 'sellers'), where('companyId', '==', 'co_a'))));
     });
+
+    await t.test('supports POS seller stock verification, legacy admin without userType, blocks tienda injection and cross-store invoice bump', async () => {
+      // Standard POS seller (without 'inventory' permission) can save stock counts & verification drafts for own store
+      await assertSucceeds(setDoc(doc(sellerClient, 'stockTakes/st_pos_1'), { companyId: 'co_a', storeId: 'st_a1', date: '2026-12-06' }));
+      await assertSucceeds(setDoc(doc(sellerClient, 'pendingDetailedVerifications/pdv_pos_1'), { companyId: 'co_a', storeId: 'st_a1', status: 'draft' }));
+      await assertSucceeds(deleteDoc(doc(sellerClient, 'pendingDetailedVerifications/pdv_pos_1')));
+
+      // Cross-tenant tienda injection and cross-store tienda mutation must be denied
+      await assertFails(setDoc(doc(sellerClient, 'daily_notes/dn_forged'), { companyId: 'co_a', storeId: 'st_a1', tienda: 'st_b1', text: 'inject' }));
+      await assertSucceeds(setDoc(doc(sellerClient, 'daily_notes/dn_ok'), { companyId: 'co_a', storeId: 'st_a1', tienda: 'st_a1', text: 'ok' }));
+      await assertFails(updateDoc(doc(sellerClient, 'daily_notes/dn_ok'), { tienda: 'st_a2' }));
+
+      // Seller can increment nextInvoiceNumber on own store only, NOT on sibling store st_a2
+      await db.doc('stores/st_a1').update({ nextInvoiceNumber: 10 });
+      await db.doc('stores/st_a2').update({ nextInvoiceNumber: 20 });
+      await assertSucceeds(updateDoc(doc(sellerClient, 'stores/st_a1'), { nextInvoiceNumber: 11 }));
+      await assertFails(updateDoc(doc(sellerClient, 'stores/st_a2'), { nextInvoiceNumber: 21 }));
+
+      // Legacy admin role without userType field still retains administrator privileges
+      await db.doc('roles/role_legacy_admin').set({ companyId: 'co_a', name: 'Administrator', permissions: ['pos', 'inventory', 'sales', 'layaway', 'incidents'] });
+      await db.doc('sellers/legacy_admin_1').set({ companyId: 'co_a', storeId: 'st_a1', roleId: 'role_legacy_admin', name: 'LegacyAdmin', authVersion: 1 });
+      const legacyAdminClient = env.authenticatedContext(identityUid('legacy_admin_1'), {
+        identityVersion: 1, sellerId: 'legacy_admin_1', companyId: 'co_a', storeId: 'st_a1', roleId: 'role_legacy_admin', authVersion: 1,
+      }).firestore();
+      await assertSucceeds(setDoc(doc(legacyAdminClient, 'sales/sale_legacy_a2'), { companyId: 'co_a', storeId: 'st_a2', totalAmount: 50000 }));
+      await assertSucceeds(deleteDoc(doc(legacyAdminClient, 'sales/sale_legacy_a2')));
+    });
   } finally {
     await env.cleanup();
     await db.terminate();

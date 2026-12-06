@@ -106,15 +106,18 @@ export const LabelConfigPanel: React.FC<LabelConfigPanelProps> = ({ store, onSav
     const frameDoc = printFrame.contentWindow?.document;
     if (!frameDoc) return;
 
-    const page: PrintableLabelItem[] = Array.from({ length: config.columns * rows }).map((_, i) => ({
-      storeName: store.receiptName || store.name || 'Boutique',
-      productName: `PRUEBA ${i + 1}`,
-      barcodeValue: `SKU-TEST-${i + 1}`,
-      sku: `SKU-TEST-${i + 1}`,
-      priceText: '$ 99.999',
-      isFirstCol: i === 0,
-      isLastCol: i === config.columns - 1,
-    }));
+    const page: PrintableLabelItem[] = Array.from({ length: config.columns * rows }).map((_, i) => {
+      const colIndex = i % config.columns;
+      return {
+        storeName: store.receiptName || store.name || 'Boutique',
+        productName: `PRUEBA ${i + 1}`,
+        barcodeValue: `SKU-TEST-${i + 1}`,
+        sku: `SKU-TEST-${i + 1}`,
+        priceText: '$ 99.999',
+        isFirstCol: config.columns > 1 && colIndex === 0,
+        isLastCol: config.columns > 1 && colIndex === config.columns - 1,
+      };
+    });
 
     const html = buildLabelPrintDocument({
       config,

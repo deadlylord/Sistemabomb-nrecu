@@ -179,6 +179,10 @@ export function useFinancialLedger({ companyId, storeId, storeIds, scopeKey, acc
     } finally { setReading(false); }
   }, [indexed, account, accountKey, reading, validate]);
   const loadedAccountRangeRef = useRef<string | null>(null);
+  const activeAccountBalance = summary?.accounts?.[accountType];
+  const syncToken = (rangeStart || rangeEnd)
+    ? `rev:${summary?.revision ?? ''}`
+    : `bal:${activeAccountBalance ?? ''}`;
 
   useEffect(() => {
     if (!indexed || !fullSearchActive) {
@@ -186,7 +190,7 @@ export function useFinancialLedger({ companyId, storeId, storeIds, scopeKey, acc
       setReading(false);
       return;
     }
-    const cacheKey = `${accountKey}|${rangeStart}|${rangeEnd}`;
+    const cacheKey = `${accountKey}|${rangeStart}|${rangeEnd}|${syncToken}`;
     if (loadedAccountRangeRef.current === cacheKey) {
       setReading(false);
       return;
@@ -208,7 +212,7 @@ export function useFinancialLedger({ companyId, storeId, storeIds, scopeKey, acc
         });
     }, 300);
     return () => { current = false; clearTimeout(timer); };
-  }, [accountKey, indexed, fullSearchActive, rangeStart, rangeEnd, readAccount]);
+  }, [accountKey, indexed, fullSearchActive, rangeStart, rangeEnd, syncToken, readAccount]);
 
   useEffect(() => {
     if (!indexed || fullSearchActive) return;

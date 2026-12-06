@@ -125,14 +125,24 @@ test('useFinancialLedger scans full account once per search session and ignores 
     assert.equal(stats.getDocsCalls, 3, 'refined search terms must reuse cached full-account scan');
     assert.equal(stats.docReads, 502, 'exactly one full scan (500 docs + 2 revision checks)');
 
-    // Background summary revisions must not re-scan or truncate active search results
+    // Background revisions on UNRELATED accounts (cash balance unchanged) must not re-scan or truncate results
     for (const rev of [2, 3]) {
-      data.set(root, { ...data.get(root), revision: rev });
+      data.set(root, { ...data.get(root), revision: rev, accounts: { cash: 500000, qr: rev * 1000 } });
       const metaConn = connections.find(c => !c.q.source && c.q.path === root && !c.closed);
-      await act(async () => { metaConn.emit(); await wait(350); });
+      await act(async () => { metaConn.emit(); });
+      await act(async () => { await wait(350); });
     }
-    assert.equal(stats.getDocsCalls, 3, 'background revisions must not trigger repeated full scans');
-    assert.equal(latest.accountRows.length, 500, 'active search results must stay intact across revisions');
+    assert.equal(stats.getDocsCalls, 3, 'unrelated-account revisions must not trigger repeated full scans');
+    assert.equal(latest.accountRows.length, 500, 'active search results must stay intact across unrelated revisions');
+
+    // Mutation on the ACTIVE account (cash balance changed) MUST refresh rows so rolling balances never desync
+    data.set(`${root}/accounts/cash/entries/500`, { companyId: 'bombon', storeId: 'metro', accountType: 'cash', amount: 5000, description: 'Nuevo ingreso', ledgerTime: 500 });
+    data.set(root, { ...data.get(root), revision: 4, accounts: { cash: 505000, qr: 3000 }, count: 501 });
+    const metaConn = connections.find(c => !c.q.source && c.q.path === root && !c.closed);
+    await act(async () => { metaConn.emit(); });
+    await act(async () => { await wait(350); });
+    assert.equal(stats.getDocsCalls, 6, 'active-account balance change must resync search rows');
+    assert.equal(latest.accountRows.length, 501, 'new active-account record appears immediately');
 
     await act(async () => renderer.unmount());
   } finally {
@@ -193,8 +203,8 @@ test('App.tsx prevents empty runColorMigration commits and removes redundant ver
   const needsUpdateMatches = migrationMatch[0].match(/needsUpdate = true;/g) || [];
   assert.equal(needsUpdateMatches.length, 3, 'needsUpdate = true should only be set inside the 3 matching store branches');
 
-  // 2. Verification modal reuses subscribed inventoryByStoreRef cache
-  assert.ok(app.includes('const cachedStoreInventory = inventoryByStoreRef.current.get(currentStoreId);'));
+  // 2. Verification modal reuses inventoryByStoreRef ONLY when liveInventoryStoresRef confirms active subscription
+  assert.ok(app.includes('isAdmin && liveInventoryStoresRef.current.has(currentStoreId)'));
 
   // 3. Accounting default category seeding waits for listener settlement
   assert.ok(app.includes('expenseCategoriesLoadedKey === storeScopeKey'));

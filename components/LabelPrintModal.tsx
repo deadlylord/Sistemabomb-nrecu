@@ -131,18 +131,27 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({ isOpen, onClos
       pages.push(page);
     }
 
-    const html = buildLabelPrintDocument({ config: resolvedConfig, pages });
-    frameDoc.open();
-    frameDoc.write(html);
-    frameDoc.close();
-    frameDoc.title = '';
+    if (isPrinting) return;
+    setIsPrinting(true);
+    try {
+      const html = buildLabelPrintDocument({ config: resolvedConfig, pages });
+      frameDoc.open();
+      frameDoc.write(html);
+      frameDoc.close();
+      frameDoc.title = '';
 
-    await renderBarcodesInDocument(frameDoc);
-    setTimeout(() => {
-      printFrame.contentWindow?.focus();
-      printFrame.contentWindow?.print();
-    }, 150);
-    onClose();
+      await renderBarcodesInDocument(frameDoc);
+      setTimeout(() => {
+        printFrame.contentWindow?.focus();
+        printFrame.contentWindow?.print();
+      }, 150);
+      onClose();
+    } catch (error) {
+      console.error('Error rendering label barcodes:', error);
+      alert('No se pudieron generar los códigos de barras para imprimir. Intenta nuevamente.');
+    } finally {
+      setIsPrinting(false);
+    }
   };
 
   return (
@@ -239,10 +248,10 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({ isOpen, onClos
           </button>
           <button 
             onClick={handlePrint}
-            disabled={printItems.reduce((sum, i) => sum + i.quantity, 0) === 0}
+            disabled={isPrinting || printItems.reduce((sum, i) => sum + i.quantity, 0) === 0}
             className="flex-2 py-4 text-xs font-black uppercase text-white bg-accent rounded-2xl shadow-lg shadow-accent/20 hover:scale-105 transition-all disabled:opacity-50 disabled:hover:scale-100"
           >
-            Imprimir {printItems.reduce((sum, i) => sum + i.quantity, 0)} Etiquetas
+            {isPrinting ? 'Preparando impresión...' : `Imprimir ${printItems.reduce((sum, i) => sum + i.quantity, 0)} Etiquetas`}
           </button>
         </div>
       </div>

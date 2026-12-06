@@ -414,8 +414,8 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
       alert('Primero debes tener al menos una sede creada en la empresa.');
       return;
     }
-    if (!newAdminUsername.trim() || !newAdminPassword.trim()) {
-      alert('Por favor ingresa usuario y contraseña.');
+    if (!newAdminUsername.trim() || newAdminPassword.trim().length < 6) {
+      alert('Por favor ingresa usuario y una contraseña de al menos 6 caracteres.');
       return;
     }
 
@@ -1667,7 +1667,7 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
               <div>
                 <div className="flex justify-between items-center mb-1">
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase">Contraseña</label>
-                  <span className="text-[10px] text-indigo-500 font-semibold">Mínimo 4 caracteres</span>
+                  <span className="text-[10px] text-indigo-500 font-semibold">Mínimo 6 caracteres</span>
                 </div>
                 <div className="relative">
                   <input

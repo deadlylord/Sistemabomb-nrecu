@@ -74,16 +74,19 @@ test('DeveloperCenterView removes admin123 default and respects verifiedIdentity
   assert.ok(devCenter.includes('Protegida (hash)'));
 });
 
-test('staging storage rules isolate companies, whitelist raster images, and block SVG uploads', async () => {
+test('staging storage rules isolate companies, whitelist raster images, deny client deletes, and are wired in firebase.staging.json', async () => {
   const rules = await readFile(new URL('../security/storage.staging.rules', import.meta.url), 'utf8');
   const storageService = await readFile(new URL('../services/storageService.ts', import.meta.url), 'utf8');
+  const firebaseStaging = JSON.parse(await readFile(new URL('../firebase.staging.json', import.meta.url), 'utf8'));
 
   assert.ok(rules.includes('match /companies/{companyId}/{allPaths=**}'));
   assert.ok(rules.includes("request.auth.token.companyId == companyId"));
   assert.ok(rules.includes("['image/jpeg', 'image/png', 'image/webp']"));
+  assert.ok(rules.includes('allow delete: if false;'));
   assert.equal(rules.includes('image/svg+xml'), false);
   assert.ok(rules.includes('match /product_images/{fileName}'));
   assert.ok(rules.includes('allow write: if false;'));
+  assert.equal(firebaseStaging.storage?.rules, 'security/storage.staging.rules');
   assert.ok(storageService.includes("imageFile.type === 'image/svg+xml'"));
   assert.ok(storageService.includes('companies/${safeCompany}/product_images/'));
 });

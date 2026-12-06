@@ -25,7 +25,7 @@ service cloud.firestore {
         && (owner() || activeDeveloperGrant());
     }
     function isAdminRole(r) {
-      return r.get('userType', 'seller') != 'seller'
+      return r.get('userType', '') != 'seller'
         && (r.get('userType', '') == 'admin'
           || r.name in ['Administrator', 'Administrador', 'Admin']
           || r.permissions.hasAny(['role_manager', 'ceo_center']));
@@ -85,6 +85,7 @@ service cloud.firestore {
     function validId(value) { return value is string && value.size() > 0 && value.size() <= 128 && !value.matches('.*[/].*'); }
     function optionalString(data, field, max) { return !(field in data) || data[field] is string && data[field].size() <= max; }
     function optionalStore(data, field) { return !(field in data) || data[field] == null || data[field] == '' || validId(data[field]) && storeCompany(data[field]) == data.companyId; }
+    function optionalTienda(data) { return !('tienda' in data) || data.tienda == null || data.tienda == '' || data.tienda == 'all' || validId(data.tienda) && storeCompany(data.tienda) == data.companyId; }
     function validCompanyScope(data, dev) {
       return data is map && validId(data.companyId)
         && (dev || data.companyId == request.auth.token.companyId);
@@ -94,6 +95,14 @@ service cloud.firestore {
         && optionalStore(data, 'storeId')
         && optionalStore(data, 'fromStoreId')
         && optionalStore(data, 'toStoreId')
+        && optionalTienda(data)
+        && optionalString(data, 'description', 10000)
+        && optionalString(data, 'name', 200)
+        && optionalString(data, 'registeredBy', 200)
+        && optionalString(data, 'date', 80);
+    }
+    function validOperationalUpdateScope(data, dev) {
+      return validCompanyScope(data, dev)
         && optionalString(data, 'description', 10000)
         && optionalString(data, 'name', 200)
         && optionalString(data, 'registeredBy', 200)
@@ -103,7 +112,8 @@ service cloud.firestore {
       return before.get('companyId', after.companyId) == after.companyId
         && before.get('storeId', '') == after.get('storeId', '')
         && before.get('fromStoreId', '') == after.get('fromStoreId', '')
-        && before.get('toStoreId', '') == after.get('toStoreId', '');
+        && before.get('toStoreId', '') == after.get('toStoreId', '')
+        && before.get('tienda', '') == after.get('tienda', '');
     }
     function storeVisibleRead(data, name, dev, admin) {
       return scopedWith(data, dev) && (admin || dev || name in ['incidents', 'layaways']
@@ -122,7 +132,8 @@ service cloud.firestore {
       return name in ['inventory', 'sales', 'heldCarts', 'customers', 'giftVouchers', 'productHistory']
           ? ['pos', 'inventory', 'dashboard', 'accounting', 'ceo_center', 'purchases', 'stock_take_history', 'tag_scanning', 'customers', 'gift_vouchers', 'financial_reconciliation', 'payroll']
         : name == 'purchases' ? ['purchases', 'dashboard', 'accounting', 'ceo_center']
-        : name in ['stockTakes', 'pendingDetailedVerifications', 'detailedVerificationHistory', 'tagScanningSessions'] ? ['stock_take_history', 'inventory', 'tag_scanning']
+        : name in ['stockTakes', 'pendingDetailedVerifications', 'detailedVerificationHistory'] ? ['pos', 'stock_take_history', 'inventory']
+        : name == 'tagScanningSessions' ? ['tag_scanning', 'inventory', 'stock_take_history']
         : name in ['expenses', 'expenseCategories', 'loans', 'accountingChatHistory'] ? ['financial_reconciliation', 'accounting', 'dashboard', 'ceo_center']
         : name == 'payrollHistory' ? ['payroll']
         : name in ['dailyNotes', 'daily_notes'] ? ['dashboard', 'ceo_center', 'financial_reconciliation', 'pos']
@@ -258,7 +269,7 @@ service cloud.firestore {
         && validCompanyScope(request.resource.data, dev)
         && optionalString(request.resource.data, 'name', 200);
     }
-    function canUpdateStore() {
+    function canUpdateStore(id) {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let r = role();
       let c = company();
@@ -272,9 +283,10 @@ service cloud.firestore {
           || resource.data.get('companyId', 'default_company') == request.auth.token.companyId
             && admin && validVerificationCutoff(request.resource.data))
         && (roleHasAny(r, c, dev, ['stores', 'settings'])
-          || changed.hasOnly(['nextInvoiceNumber'])
+          || (admin || dev || id == request.auth.token.storeId)
+            && changed.hasOnly(['nextInvoiceNumber'])
             && request.resource.data.nextInvoiceNumber is int
-            && request.resource.data.nextInvoiceNumber == resource.data.nextInvoiceNumber + 1);
+            && request.resource.data.nextInvoiceNumber == resource.data.get('nextInvoiceNumber', 1) + 1);
     }
     function canCreateCategory() {
       let r = role();
@@ -317,7 +329,9 @@ service cloud.firestore {
       let admin = isAdminRole(r);
       return liveWith(r, c)
         && moduleAccessWith(name, r, c, dev, admin)
-        && ((isGet && resource == null) || storeVisibleRead(resource.data, name, dev, admin));
+        && ((isGet && resource == null)
+          || (storeVisibleRead(resource.data, name, dev, admin)
+            && (!isGet || dev || resource.data.get('companyId', request.auth.token.companyId) == request.auth.token.companyId)));
     }
     function canCreateOperational(name) {
       let r = role();
@@ -338,7 +352,7 @@ service cloud.firestore {
       return liveWith(r, c)
         && moduleAccessWith(name, r, c, dev, admin)
         && storeVisibleWrite(resource.data, dev, admin)
-        && validOperationalScope(request.resource.data, dev)
+        && validOperationalUpdateScope(request.resource.data, dev)
         && verificationUpdateAllowed(name, resource.data, request.resource.data);
     }
     function canDeleteOperational(name) {
@@ -358,7 +372,7 @@ service cloud.firestore {
       allow list: if signed() && canReadFinancial(false);
       allow create: if signed() && validFinancialFields(request.resource.data) && canCreateFinancial(id);
       allow update: if signed() && sameOwner(resource.data, request.resource.data) && validFinancialFields(request.resource.data) && canUpdateFinancial(id);
-      allow delete: if signed() && (!('relatedRecordId' in resource.data) || !existsAfter(/databases/$(database)/documents/financialRecords/$(resource.data.relatedRecordId))) && canDeleteFinancial();
+      allow delete: if signed() && (!('relatedRecordId' in resource.data) || resource.data.relatedRecordId == null || resource.data.relatedRecordId == '' || !existsAfter(/databases/$(database)/documents/financialRecords/$(resource.data.relatedRecordId))) && canDeleteFinancial();
     }
     match /financialRecordsHistory/{id} {
       allow get: if signed() && canReadFinancialHistory(true);
@@ -374,7 +388,7 @@ service cloud.firestore {
       allow get: if signed() && live() && (resource == null || scopedWith(resource.data, isDev()));
       allow list: if signed() && live() && scopedWith(resource.data, isDev());
       allow create: if signed() && validId(id) && !request.resource.data.keys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible', 'inventoryVerificationCutoffMinutes']) && canCreateStore(id);
-      allow update: if signed() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible']) && sameOwner(resource.data, request.resource.data) && canUpdateStore();
+      allow update: if signed() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible']) && sameOwner(resource.data, request.resource.data) && canUpdateStore(id);
       allow delete: if false;
     }
     match /roles/{id} {

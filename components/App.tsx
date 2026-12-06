@@ -643,6 +643,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     return () => { active = false; unsubscribers.forEach(unsubscribe => unsubscribe()); };
   }, [isOperationalView, isAppReady, isAuthReady, currentUser?.id, operationalCompanyId, companyStoreKey, currentView]);
 
+  const liveInventoryStoresRef = useRef<Set<string>>(new Set());
   const needsInventory = (isVerificationModalOpen && !storeVerificationClosed || !summaryOnly && [...(!summaryInventoryMode ? [View.DASHBOARD] : []), View.POS, View.INVENTORY, View.WAREHOUSE, View.INVENTORY_TRANSFER, View.LAYAWAY, View.PURCHASES, View.SETTINGS, View.INCIDENTS, View.ACCOUNTING, View.TAG_SCANNING].includes(currentView));
   const inventoryStoreKey = scopedStoreLoadingEnabled
     ? JSON.stringify(isGlobalMode && needsInventory || isReportsModalOpen || currentView === View.PURCHASES ? [...visibleStoreIds].sort() : needsInventory && currentStoreId && visibleStoreIds.has(currentStoreId) ? [currentStoreId] : [])
@@ -654,11 +655,16 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     const unsubscribers = storeIds.map(storeId => onSnapshot(query(collection(db, 'inventory'), where('storeId', '==', storeId)), snapshot => {
       if (!active) return;
       const storeInventory = snapshot.docs.map(document => ({ ...document.data(), id: document.id } as Product)).filter(isOwnInventory);
+      liveInventoryStoresRef.current.add(storeId);
       inventoryByStoreRef.current.set(storeId, storeInventory);
       setGlobalInventoryForSearch(storeIds.flatMap(id => inventoryByStoreRef.current.get(id) || []));
       if (currentStoreIdRef.current === storeId) setInventory(storeInventory);
     }, error => console.error(`Error loading inventory for store ${storeId}:`, error)));
-    return () => { active = false; unsubscribers.forEach(unsubscribe => unsubscribe()); };
+    return () => {
+      active = false;
+      storeIds.forEach(storeId => liveInventoryStoresRef.current.delete(storeId));
+      unsubscribers.forEach(unsubscribe => unsubscribe());
+    };
   }, [isOperationalView, isAdmin, currentUser?.id, inventoryStoreKey, dataScope, isAuthReady]);
 
 
@@ -696,7 +702,8 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
 
   // The verification dialog also needs inventory when opened outside a catalog view.
-  // Reuse the already-subscribed store inventory when available to avoid duplicate full-store reads.
+  // Reuse inventory ONLY when a live listener is actively keeping this store up to date;
+  // otherwise fetch fresh from Firestore without persisting a frozen cache entry.
   useEffect(() => {
     if (!isVerificationModalOpen || storeVerificationClosed) return;
     let active = true;
@@ -706,9 +713,11 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       setIsVerificationInventoryLoading(false);
       return;
     }
-    const cachedStoreInventory = inventoryByStoreRef.current.get(currentStoreId);
-    if (cachedStoreInventory) {
-      setInventory(cachedStoreInventory);
+    const liveStoreInventory = isAdmin && liveInventoryStoresRef.current.has(currentStoreId)
+      ? inventoryByStoreRef.current.get(currentStoreId)
+      : undefined;
+    if (liveStoreInventory) {
+      setInventory(liveStoreInventory);
       setIsVerificationInventoryLoading(false);
       return;
     }
@@ -717,7 +726,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       .then(snapshot => {
         if (!active) return;
         const items = snapshot.docs.map(document => ({ ...document.data(), id: document.id } as Product)).filter(isOwnInventory);
-        inventoryByStoreRef.current.set(currentStoreId, items);
+        if (isAdmin && liveInventoryStoresRef.current.has(currentStoreId)) {
+          inventoryByStoreRef.current.set(currentStoreId, items);
+        }
         setInventory(items);
       })
       .catch(error => {
@@ -727,7 +738,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       })
       .finally(() => { if (active) setIsVerificationInventoryLoading(false); });
     return () => { active = false; };
-  }, [isVerificationModalOpen, storeVerificationClosed, canLoadStore, currentStoreId, dataScope]);
+  }, [isVerificationModalOpen, storeVerificationClosed, canLoadStore, currentStoreId, dataScope, isAdmin]);
 
   useEffect(() => {
     if (!canLoadStore || !currentStoreId || operationalCompanyId === DEFAULT_COMPANY_ID || categoryState.companyId !== operationalCompanyId) return;
