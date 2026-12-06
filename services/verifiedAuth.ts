@@ -75,6 +75,6 @@ export function watchVerifiedIdentity(user: Seller, invalidate: () => void) {
         if (active && (claims.sellerId !== user.id || claims.companyId !== user.companyId || claims.roleId !== user.roleId || claims.storeId !== user.storeId || claims.authVersion !== (user.authVersion || 0))) invalidateOnce();
       } catch { invalidateOnce(); }
     });
-  });
+  }).catch(invalidateOnce);
   return () => { active = false; stopAuth(); stops.forEach(stop => stop()); };
 }

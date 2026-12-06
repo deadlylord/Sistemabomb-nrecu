@@ -7,6 +7,7 @@ import { Company, Store, Seller, Role, View, DEFAULT_COMPANY_ID, ALL_CLIENT_MODU
 import { formatCOP } from '../constants';
 import { compressImage } from '../services/storageService';
 import { useAsyncScope } from '../services/useAsyncScope';
+import { verifiedIdentityEnabled } from '../services/identityConfig';
 import { 
   BuildingStorefrontIcon, UsersIcon, ShieldCheckIcon, 
   SettingsIcon, CheckIcon, CrossIcon, EditIcon, TrashIcon,
@@ -322,6 +323,10 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
     const isCurrent = beginRequest();
     try {
       setIsProcessing(true);
+      if (newAdminUsername.trim() && newAdminPassword.trim().length < 6) {
+        alert('Define una contraseña explícita de al menos 6 caracteres para el administrador inicial.');
+        return;
+      }
       await onCreateCompany(
         {
           name: newCompanyName.trim(),
@@ -339,7 +344,7 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
         newAdminUsername.trim() ? {
           name: newAdminName.trim() || 'Administrador',
           username: newAdminUsername.trim(),
-          password: newAdminPassword.trim() || 'admin123'
+          password: newAdminPassword.trim()
         } : undefined
       );
 
@@ -484,7 +489,7 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
     setEditingUser(user);
     setEditUserName(user.name || '');
     setEditUserUsername(user.username || '');
-    setEditUserPassword(user.password || '');
+    setEditUserPassword(verifiedIdentityEnabled ? '' : (user.password || ''));
     setEditUserRoleId(user.roleId || (roles.length > 0 ? roles[0].id : ''));
     setEditUserStoreId(user.storeId || (companyStores.length > 0 ? companyStores[0].id : ''));
     setEditingUserShowPassword(false);
@@ -493,8 +498,8 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
 
   const handleSaveUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingUser || !editUserName.trim() || !editUserPassword.trim()) {
-      alert('El nombre y la contraseña son obligatorios.');
+    if (!editingUser || !editUserName.trim() || (!verifiedIdentityEnabled && !editUserPassword.trim())) {
+      alert(verifiedIdentityEnabled ? 'El nombre es obligatorio.' : 'El nombre y la contraseña son obligatorios.');
       return;
     }
     const isCurrent = beginRequest();
@@ -824,25 +829,31 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
                               <td className="p-2.5 font-bold text-slate-800 dark:text-slate-200">{user.name}</td>
                               <td className="p-2.5 font-mono text-slate-500 font-semibold">{user.username || user.name}</td>
                               <td className="p-2.5">
-                                <div className="flex items-center gap-1.5">
-                                  {visibleUserPasswords[user.id] ? (
-                                    <span className="font-mono font-bold text-xs bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded text-slate-800 dark:text-slate-100 select-all">
-                                      {user.password || '—'}
-                                    </span>
-                                  ) : (
-                                    <span className="font-mono text-slate-400 tracking-widest text-xs">
-                                      ••••••
-                                    </span>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleUserPasswordVisibility(user.id)}
-                                    className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 p-0.5 rounded transition-colors"
-                                    title={visibleUserPasswords[user.id] ? "Ocultar clave" : "Ver clave"}
-                                  >
-                                    {visibleUserPasswords[user.id] ? <EyeOffIcon className="w-3.5 h-3.5" /> : <EyeIcon className="w-3.5 h-3.5" />}
-                                  </button>
-                                </div>
+                                {verifiedIdentityEnabled ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                    Protegida (hash)
+                                  </span>
+                                ) : (
+                                  <div className="flex items-center gap-1.5">
+                                    {visibleUserPasswords[user.id] ? (
+                                      <span className="font-mono font-bold text-xs bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded text-slate-800 dark:text-slate-100 select-all">
+                                        {user.password || '—'}
+                                      </span>
+                                    ) : (
+                                      <span className="font-mono text-slate-400 tracking-widest text-xs">
+                                        ••••••
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleUserPasswordVisibility(user.id)}
+                                      className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 p-0.5 rounded transition-colors"
+                                      title={visibleUserPasswords[user.id] ? "Ocultar clave" : "Ver clave"}
+                                    >
+                                      {visibleUserPasswords[user.id] ? <EyeOffIcon className="w-3.5 h-3.5" /> : <EyeIcon className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2.5">
                                 <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
@@ -1424,8 +1435,8 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
                   <div>
                     <label className="block text-[10px] text-slate-400 font-bold mb-1">Contraseña</label>
                     <input
-                      type="text"
-                      placeholder="admin123"
+                      type="password"
+                      placeholder="Mínimo 6 caracteres"
                       value={newAdminPassword}
                       onChange={(e) => setNewAdminPassword(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-xs font-mono"
@@ -1818,13 +1829,18 @@ const DeveloperCompanyContent: React.FC<DeveloperCenterViewProps & {
 
               <div>
                 <div className="flex justify-between items-center mb-1">
-                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase">Contraseña *</label>
-                  <span className="text-[10px] text-indigo-500 font-semibold">Puedes verla o cambiarla</span>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase">
+                    {verifiedIdentityEnabled ? 'Nueva contraseña (opcional)' : 'Contraseña *'}
+                  </label>
+                  <span className="text-[10px] text-indigo-500 font-semibold">
+                    {verifiedIdentityEnabled ? 'Déjala vacía para conservar la actual' : 'Puedes verla o cambiarla'}
+                  </span>
                 </div>
                 <div className="relative">
                   <input
                     type={editingUserShowPassword ? "text" : "password"}
-                    required
+                    required={!verifiedIdentityEnabled}
+                    placeholder={verifiedIdentityEnabled ? 'Sin cambios' : undefined}
                     value={editUserPassword}
                     onChange={(e) => setEditUserPassword(e.target.value)}
                     className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 pr-10 text-sm font-mono font-bold"

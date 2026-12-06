@@ -2577,7 +2577,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       }
 
       if (imageFile) {
-          imageUrl = await uploadImageAndGetURL(imageFile);
+          imageUrl = await uploadImageAndGetURL(imageFile, 'medium', operationalCompanyId);
       }
 
       const batch = writeBatch(db);
@@ -2659,7 +2659,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       
       let newImageUrl = updatedProduct.imageUrl;
       if (imageFile) {
-        newImageUrl = await uploadImageAndGetURL(imageFile);
+        newImageUrl = await uploadImageAndGetURL(imageFile, 'medium', operationalCompanyId);
       }
 
       const batch = writeBatch(db);
@@ -3627,7 +3627,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     } finally { finishDiagnosticPhase(loginTiming, !loginSucceeded); }
   };
   
-  const handleLogout = () => { if (verifiedIdentityEnabled) logoutVerified(currentUser?.id).catch(() => console.warn('No se pudo cerrar la sesión.')).finally(() => window.location.reload()); setRoles([]); setStores([]); setSellers([]); setCompanies([]); currentStoreIdRef.current = null; inventoryByStoreRef.current.clear(); setCurrentUser(null); setCurrentStoreId(null); localStorage.removeItem('currentStoreId'); setIsGlobalMode(false); setActiveCart([]); setInventory([]); setHasShownBriefing(false); };
+  const handleLogout = () => { if (verifiedIdentityEnabled) logoutVerified(currentUser?.id).catch(() => console.warn('No se pudo cerrar la sesión.')).finally(() => window.location.reload()); setRoles([]); setStores([]); setSellers([]); setCompanies([]); currentStoreIdRef.current = null; inventoryByStoreRef.current.clear(); setCurrentUser(null); setCurrentStoreId(null); localStorage.removeItem('currentStoreId'); localStorage.removeItem('activeCompanyId'); setIsGlobalMode(false); setActiveCart([]); setInventory([]); setHasShownBriefing(false); };
 
   useEffect(() => {
     if (!verifiedIdentityEnabled || !currentUser) return;
