@@ -6,6 +6,7 @@ import { Sale, Layaway, Expense, Store, PayrollRecord, Seller, Product, Purchase
 import { formatCOP } from '../constants';
 import { SparklesIcon, DollarIcon, PlusCircleIcon, TrashIcon, ChartBarIcon, ReceiptIcon, EditIcon, CheckIcon, HistoryIcon, CrossIcon, SettingsIcon, PackageIcon, ChevronDownIcon } from './Icons';
 import { getAccountingChatResponse } from '../services/geminiService';
+import MarkdownText from './MarkdownText';
 
 interface SmartAccountantViewProps {
   sales: Sale[];
@@ -65,20 +66,7 @@ interface AccountingStats {
   monthlyDebtPayment: number;
 }
 
-const SimpleMarkdownRenderer: React.FC<{ content: string }> = ({ content }) => {
-    const htmlContent = useMemo(() => {
-        return content
-            .replace(/^### (.*$)/gim, '<h3 class="text-lg font-bold text-gray-800 dark:text-text-light mt-4 mb-2">$1</h3>')
-            .replace(/^## (.*$)/gim, '<h2 class="text-xl font-bold text-accent mt-6 mb-3 border-b-2 border-accent/30 pb-1">$1</h2>')
-            .replace(/^\* (.*$)/gim, '<li class="ml-5 list-disc">$1</li>')
-            .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-accent">$1</strong>')
-            .replace(/\n/g, '<br />')
-            .replace(/<br \/><li>/g, '<li>') 
-            .replace(/<\/li><br \/>/g, '</li>');
-    }, [content]);
-
-    return <div className="prose dark:prose-invert max-none text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: htmlContent }} />;
-};
+const SimpleMarkdownRenderer = MarkdownText;
 
 const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
   sales: rawSales,

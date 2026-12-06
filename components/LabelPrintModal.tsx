@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Product, Store, LabelConfig } from '../types';
 import { CrossIcon, PackageIcon, TagIcon, CheckIcon } from './Icons';
 import { formatCOP, encodePrice } from '../constants';
+import { buildLabelPrintDocument, renderBarcodesInDocument, type PrintableLabelItem } from '../services/safeHtml';
 
 interface LabelPrintModalProps {
   isOpen: boolean;
@@ -65,7 +66,7 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({ isOpen, onClos
     ));
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     // Flatten items into a single list of labels to print
     const allLabels: Product[] = [];
     printItems.forEach(item => {
@@ -81,8 +82,6 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({ isOpen, onClos
 
     const rows = resolvedConfig.rows || 1;
     const labelsPerPage = resolvedConfig.columns * rows;
-    const totalWidth = (resolvedConfig.width * resolvedConfig.columns) + (resolvedConfig.columnGap * (resolvedConfig.columns - 1));
-    const totalHeight = (resolvedConfig.height * rows) + ((resolvedConfig.rowGap || 0) * (rows - 1));
 
     // Create a hidden iframe for printing to avoid "about:blank" title issues
     let printFrame = document.getElementById('label-print-frame') as HTMLIFrameElement;
@@ -101,176 +100,48 @@ export const LabelPrintModal: React.FC<LabelPrintModalProps> = ({ isOpen, onClos
     const frameDoc = printFrame.contentWindow?.document;
     if (!frameDoc) return;
 
-    // Patch to remove headers/footers by setting empty title
-    frameDoc.title = "\u200E";
-
-    let labelsHtml = '';
-
+    const pages: (PrintableLabelItem | null)[][] = [];
     for (let i = 0; i < allLabels.length; i += labelsPerPage) {
-      labelsHtml += '<div class="container">';
+      const page: (PrintableLabelItem | null)[] = [];
       for (let j = 0; j < labelsPerPage; j++) {
         const product = allLabels[i + j] as Product & { lastPurchaseDate?: string };
         if (product) {
           const purchaseDate = product.lastPurchaseDate ? new Date(product.lastPurchaseDate) : new Date();
           const labelDate = purchaseDate.toISOString().split('T')[0].replace(/-/g, '').slice(2);
-          
           const encoded = encodePrice(product.price);
           const cipherCode = `${labelDate}-${encoded}`;
           const barcodeValue = product.sku || product.id.slice(0, 8);
-          
           // Remove the last word of the product name (usually the brand)
           const nameParts = product.name.trim().split(/\s+/);
           const displayName = nameParts.length > 1 ? nameParts.slice(0, -1).join(' ') : product.name;
 
-          labelsHtml += `
-            <div class="label">
-              <div class="label-inner">
-                <div class="store-name">${store.receiptName || store.name || 'Boutique'}</div>
-                ${resolvedConfig.showName ? `<div class="product-name">${displayName}</div>` : ''}
-                  <svg class="barcode" 
-                    jsbarcode-value="${barcodeValue}"
-                    jsbarcode-format="CODE128"
-                    jsbarcode-width="${resolvedConfig.barcodeWidth}"
-                    jsbarcode-height="${resolvedConfig.barcodeHeight}"
-                    jsbarcode-displayValue="false"
-                    jsbarcode-margin="0"
-                  ></svg>
-                ${resolvedConfig.showSku ? `<div class="sku">${product.sku}</div>` : ''}
-                <div class="cipher">${cipherCode}</div>
-                ${resolvedConfig.showPrice ? `<div class="price">$ ${product.price.toLocaleString()}</div>` : ''}
-                ${resolvedConfig.showSupplier && product.supplier ? `<div class="supplier">${product.supplier}</div>` : ''}
-              </div>
-            </div>
-          `;
+          page.push({
+            storeName: store.receiptName || store.name || 'Boutique',
+            productName: resolvedConfig.showName ? displayName : undefined,
+            barcodeValue,
+            sku: resolvedConfig.showSku ? product.sku : undefined,
+            cipherCode,
+            priceText: resolvedConfig.showPrice ? `$ ${product.price.toLocaleString()}` : undefined,
+            supplier: resolvedConfig.showSupplier && product.supplier ? product.supplier : undefined,
+          });
         } else {
-          labelsHtml += '<div class="label"><div class="label-inner"></div></div>';
+          page.push(null);
         }
       }
-      labelsHtml += '</div>';
+      pages.push(page);
     }
 
+    const html = buildLabelPrintDocument({ config: resolvedConfig, pages });
     frameDoc.open();
-    frameDoc.write(`
-      <html>
-        <head>
-          <title> </title>
-          <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
-          <style>
-            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            @page { 
-              size: ${totalWidth}mm ${totalHeight}mm;
-              margin: 0 !important; 
-            }
-            @media print {
-              html, body {
-                margin: 0 !important;
-                padding: 0 !important;
-              }
-              header, footer, nav, aside { display: none !important; }
-              @page { margin: 0; }
-            }
-            body { 
-              margin: 0; 
-              padding: 0;
-              font-family: 'Courier New', Courier, monospace; 
-              background-color: white;
-            }
-            .container {
-              display: grid;
-              grid-template-columns: repeat(${resolvedConfig.columns}, ${resolvedConfig.width}mm);
-              grid-template-rows: repeat(${rows}, ${resolvedConfig.height}mm);
-              column-gap: ${resolvedConfig.columnGap}mm;
-              row-gap: ${resolvedConfig.rowGap || 0}mm;
-              width: ${totalWidth}mm;
-              height: ${totalHeight}mm;
-              max-height: ${totalHeight}mm;
-              margin-left: ${resolvedConfig.horizontalOffset || 0}mm;
-              margin-top: ${resolvedConfig.verticalOffset || 0}mm;
-              page-break-after: always;
-              break-after: page;
-              page-break-inside: avoid;
-              align-items: center;
-              justify-content: start;
-              overflow: hidden;
-            }
-            .label { 
-              width: ${resolvedConfig.width}mm;
-              height: ${resolvedConfig.height}mm;
-              max-height: ${resolvedConfig.height}mm;
-              position: relative;
-              overflow: hidden;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            }
-            .label-inner {
-              display: flex; 
-              flex-direction: column; 
-              justify-content: center; 
-              align-items: center;
-              text-align: center;
-              width: 100%;
-              height: 100%;
-              padding: 1mm;
-              overflow: hidden;
-              line-height: 1.1;
-              ${resolvedConfig.orientation === 'landscape' ? `
-                width: ${resolvedConfig.height}mm;
-                height: ${resolvedConfig.width}mm;
-                position: absolute;
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, -50%) rotate(-90deg);
-                transform-origin: center;
-              ` : `
-                width: 100%;
-                height: 100%;
-              `}
-            }
-            .store-name { font-size: ${resolvedConfig.fontSize * 0.8}pt; font-weight: bold; text-transform: uppercase; margin-bottom: 0.5mm; }
-            .product-name { 
-              font-size: ${resolvedConfig.fontSize}pt;
-              font-weight: bold; 
-              text-transform: uppercase; 
-              margin-bottom: 0.5mm; 
-              white-space: normal; 
-              word-break: break-word;
-              overflow: hidden; 
-              width: 100%;
-              display: -webkit-box;
-              -webkit-line-clamp: 2;
-              -webkit-box-orient: vertical;
-              line-height: 1.1;
-            }
-            .barcode { 
-              width: auto;
-              max-width: 98%; 
-              height: auto; 
-              margin: 0.2mm 0;
-              shape-rendering: crispEdges;
-            }
-            .sku { font-size: ${resolvedConfig.fontSize * 0.9}pt; font-weight: bold; }
-            .cipher { font-size: ${resolvedConfig.fontSize * 0.8}pt; font-weight: bold; border-top: 0.2mm solid #000; padding-top: 0.5mm; margin-top: 0.5mm; }
-            .price { font-size: ${resolvedConfig.fontSize * 1.2}pt; font-weight: black; margin-top: 0.5mm; }
-            .supplier { font-size: ${resolvedConfig.fontSize * 0.7}pt; opacity: 0.7; }
-          </style>
-        </head>
-        <body>
-          ${labelsHtml}
-          <script>
-            window.onload = () => {
-              JsBarcode(".barcode").init();
-              document.title = ""; 
-              setTimeout(() => {
-                window.focus();
-                window.print();
-              }, 600);
-            };
-          </script>
-        </body>
-      </html>
-    `);
+    frameDoc.write(html);
     frameDoc.close();
+    frameDoc.title = '';
+
+    await renderBarcodesInDocument(frameDoc);
+    setTimeout(() => {
+      printFrame.contentWindow?.focus();
+      printFrame.contentWindow?.print();
+    }, 150);
     onClose();
   };
 
