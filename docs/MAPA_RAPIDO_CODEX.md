@@ -1,45 +1,49 @@
 # Mapa rápido para Codex — Vestika POS
 
-Orientación inicial obtenida de los nombres de archivos en la rama `staging` el 2026-11-07. **No sustituye la lectura del código**; verificar imports, estado, consultas y dependencias antes de editar. No se ha auditado el comportamiento interno de cada archivo.
+Orientación verificada en `staging` el 2026-12-06 (`1.1.227`). **No sustituye la lectura del código**; verificar imports, estado, consultas y dependencias antes de editar.
 
 ## Entrada y navegación
-- `components/App.tsx`: aplicación principal (archivo grande; buscar símbolos antes de leerlo entero).
-- `components/Header.tsx`: encabezado y controles asociados.
+- `index.tsx`, `components/VerifiedEntry.tsx`, `components/AppErrorBoundary.tsx`: arranque e identidad verificada.
+- `components/App.tsx`: aplicación principal (3,900+ líneas; buscar símbolos antes de leerlo entero).
+- `components/Header.tsx`: encabezado, sidebar y selector de sede.
 - `components/LoginView.tsx`: inicio de sesión. Tratar cambios de autenticación como CRÍTICOS.
-- `components/SettingsView.tsx`: configuración.
+- `components/SettingsView.tsx`: configuración general y etiquetas.
 - `components/RoleManagerView.tsx`: roles y permisos (CRÍTICO).
 
-## Punto de venta y ventas
+## Punto de venta, ventas y novedades
 - `components/PosView.tsx`: interfaz POS.
 - `components/CartPanel.tsx`, `components/ProductCard.tsx`, `components/ProductGrid.tsx`: carrito y presentación de productos.
-- `components/PaymentModal.tsx`, `components/SalesView.tsx`, `components/EditSaleModal.tsx`: pagos, ventas y edición (CRÍTICO si cambia la lógica).
-- `components/ReceiptModal.tsx`: recibos.
+- `components/PaymentModal.tsx`, `components/EditSaleModal.tsx`, `components/LayawayView.tsx`, `components/EditLayawayModal.tsx`: pagos, edición de ventas y apartados (CRÍTICO). *(Nota: `components/SalesView.tsx` existe en disco pero actualmente no se renderiza).*
+- `components/IncidentsView.tsx`, `components/CreateIncidentModal.tsx`, `components/EditExchangeIncidentModal.tsx`: novedades, cambios, dañados y solicitudes de traslado (CRÍTICO).
+- `components/ReceiptModal.tsx`, `components/RecaudoReceiptModal.tsx`: recibos.
 
 ## Inventario, bodega y productos
 - `components/InventoryView.tsx`, `components/InventoryTable.tsx`: vistas de inventario.
-- `components/InventoryTransferView.tsx`: traslados (CRÍTICO).
-- `components/InventoryVerificationModal.tsx`, `components/DetailedInventoryVerificationModal.tsx`: verificación.
+- `components/InventoryWarehouseSection.tsx`, `components/WarehousePanel.tsx`, `components/WarehouseSettingsDialog.tsx`: bodega por tienda (CRÍTICO).
+- `components/InventoryTransferView.tsx`: traslados entre sedes (CRÍTICO).
+- `components/InventoryVerificationModal.tsx`, `components/DetailedInventoryVerificationModal.tsx`: verificación y conteo.
 - `components/AddProductForm.tsx`, `components/EditProductModal.tsx`: formularios de productos.
 - `components/TagScanningView.tsx`, `components/LabelConfigPanel.tsx`, `components/LabelPrintModal.tsx`: escaneo y etiquetas.
 
 ## Finanzas, gestión y reportes
-- `components/FinancialReconciliationView.tsx`: conciliación (CRÍTICO).
-- `components/DashboardView.tsx`, `components/BusinessOverview.tsx`, `components/ReportsView.tsx`: paneles e informes.
-- `components/PayrollView.tsx`: nómina.
-- `components/PurchasesView.tsx`: compras.
-- `components/DeveloperCenterView.tsx`: herramientas de desarrollo.
+- `components/FinancialReconciliationView.tsx`: conciliación y libro de caja (CRÍTICO).
+- `components/DashboardView.tsx`, `components/BusinessOverview.tsx`, `components/CeoCenterView.tsx`, `components/SmartAccountantView.tsx`, `components/ReportsView.tsx`: paneles, contabilidad IA e informes.
+- `components/PayrollView.tsx`, `components/ChristmasCommissionsView.tsx`: nómina y comisiones.
+- `components/PurchasesView.tsx`, `services/purchaseBatchDraft.ts`: compras y borrador automático de lote.
+- `components/DeveloperCenterView.tsx`: herramientas de desarrollo multiempresa.
 
 ## Firebase y entorno
 - `firebase.ts`, `services/firebaseConfig.ts`: inicialización y separación de entornos (CRÍTICO).
-- `firebase.json`, `firebase.staging.json`: configuración.
-- `tests/firestore/`: pruebas de reglas; revisar archivos reales antes de seleccionar casos.
+- `firebase.json`, `firebase.staging.json`, `security/firestore.staging.rules`: configuración y reglas.
+- `tests/firestore/`: pruebas de reglas y emulador; las 8 sin `.local` corren con `npm run test:staging:emulator`.
 
 ## Comandos existentes en package.json de staging
-- `npm run lint`: TypeScript completo; puede revelar errores preexistentes.
+- `npm run lint`: TypeScript completo (`tsc --noEmit`); limpio (`0` errores) desde Fase 0.
 - `npm run build`: compila estilos y luego Vite.
-- `npm run test:performance`: ejecuta `tests/*.test.mjs` (no asumir que es una prueba pequeña).
-- `npm run test:firestore:rules`: emulador y pruebas de reglas.
-- `npm run test:staging:rules`: emulador y pruebas específicas de staging.
+- `npm run test:performance`: ejecuta `tests/*.test.mjs` (101 archivos).
+- `npm run test:staging:rules`: emulador y pruebas base de staging (`stagingIdentity` + `businessSummary`).
+- `npm run test:staging:emulator`: emulador y las 8 suites Firestore sin dependencia `.local` (`55` tests).
+- `npm run test:firestore:rules`: emulador sobre todos los archivos de `tests/firestore/` (incluye 2 tests dependientes de `.local`).
 
 Para una prueba Node focalizada, identificar primero el archivo exacto bajo `tests/` y ejecutar el comando apropiado para ese archivo; no inventar nombres.
 
