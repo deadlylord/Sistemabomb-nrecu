@@ -22,9 +22,19 @@ export async function warehouseOperation(db, auth, input) {
     if (actor.seller.companyId !== companyId || (!admin && actor.seller.storeId !== storeId)) fail('permission-denied', 'Solo puedes gestionar la bodega de tu tienda.');
     const store = await read('stores', storeId);
     if (!store || store.companyId !== companyId || store.isDisabled || store.status === 'inactive') fail('permission-denied', 'Tienda no disponible.');
-    const views = action === 'purchaseMove' ? ['purchases'] : ['pos', 'inventory'];
-    if (action === 'settings') views.push('purchases');
-    if (!views.some(view => actor.role.permissions?.includes(view) && (!actor.company.allowedViews?.length || actor.company.allowedViews.includes(view)))) fail('permission-denied', 'Tu rol no tiene acceso a esta operación.');
+    const allowedViews = actor.company.allowedViews;
+    const companyAllows = view => !allowedViews?.length || allowedViews.includes(view) || (view === 'warehouse' && allowedViews.includes('inventory'));
+    const hasRoleView = view => actor.role.permissions?.includes(view) && companyAllows(view);
+    if (action === 'purchaseMove') {
+      if (!hasRoleView('purchases')) fail('permission-denied', 'Tu rol no tiene acceso a esta operación.');
+    } else if (admin) {
+      const adminViews = action === 'settings' ? ['warehouse', 'inventory', 'pos', 'purchases'] : ['warehouse', 'inventory', 'pos'];
+      if (!companyAllows('warehouse') || !adminViews.some(view => actor.role.permissions?.includes(view))) {
+        fail('permission-denied', 'Tu rol no tiene acceso a esta operación.');
+      }
+    } else if (!hasRoleView('warehouse')) {
+      fail('permission-denied', 'Tu rol no tiene permiso de Bodega.');
+    }
     return { ...actor, store, admin };
   };
   const read = async (collection, id) => { const s = await db.collection(collection).doc(id).get(); return s.exists ? s.data() : null; };

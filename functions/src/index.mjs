@@ -40,3 +40,4 @@ export { vestikaStagingLogin, vestikaStagingUsers, vestikaStagingRoles } from '.
 export { businessSalesChanged, businessLayawaysChanged, businessIncidentsChanged, businessExpensesChanged, businessInventoryChanged } from './businessTrigger.mjs';
 export { vestikaStagingWarehouse } from './warehouseCallable.mjs';
 export { vestikaStagingApproveTransfer } from './transferApprovalCallable.mjs';
+export { vestikaStagingGemini } from './geminiCallable.mjs';

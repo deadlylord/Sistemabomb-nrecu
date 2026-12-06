@@ -99,20 +99,40 @@ const dataURLtoBlob = (dataurl: string) => {
     return new Blob([u8arr], { type: mime });
 };
 
-export const uploadImageAndGetURL = (imageFile: File, qualityLevel: 'high' | 'medium' | 'low' = 'medium'): Promise<string> => {
+const sanitizeStorageFilename = (name: string) =>
+  name.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '').slice(0, 120) || 'image.jpg';
+
+const sanitizeCompanySegment = (companyId?: string) =>
+  typeof companyId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(companyId) ? companyId : null;
+
+export const uploadImageAndGetURL = (
+  imageFile: File,
+  qualityLevel: 'high' | 'medium' | 'low' = 'medium',
+  companyId?: string,
+): Promise<string> => {
   return new Promise(async (resolve, reject) => {
     try {
+      if (imageFile.type === 'image/svg+xml' || /\.svg$/i.test(imageFile.name)) {
+        reject(new Error('Por seguridad, no se permiten archivos SVG como imagen de producto. Usa JPG, PNG o WebP.'));
+        return;
+      }
+
       // 1. Compress the image
       const compressedDataUrl = await compressImage(imageFile, qualityLevel);
       
       // 2. Convert to Blob
       const blob = dataURLtoBlob(compressedDataUrl);
 
-      // 3. Create a storage reference
-      const storageRef = ref(storage, `product_images/${Date.now()}-${imageFile.name}`);
+      // 3. Create a company-scoped storage reference with sanitized file name
+      const safeCompany = sanitizeCompanySegment(companyId);
+      const safeName = sanitizeStorageFilename(imageFile.name.replace(/\.[^.]+$/, '.jpg'));
+      const objectPath = safeCompany
+        ? `companies/${safeCompany}/product_images/${Date.now()}-${safeName}`
+        : `product_images/${Date.now()}-${safeName}`;
+      const storageRef = ref(storage, objectPath);
       
       // 4. Start the upload task
-      const uploadTask = uploadBytesResumable(storageRef, blob);
+      const uploadTask = uploadBytesResumable(storageRef, blob, { contentType: blob.type || 'image/jpeg' });
 
       // 5. Listen for state changes, errors, and completion of the upload.
       uploadTask.on('state_changed', 

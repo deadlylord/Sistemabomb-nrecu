@@ -4,6 +4,7 @@ import { LabelConfig, Store } from '../types';
 import { CheckIcon } from './Icons';
 import { encodePrice } from '../constants';
 import { TagIcon } from 'lucide-react';
+import { buildLabelPrintDocument, renderBarcodesInDocument, type PrintableLabelItem } from '../services/safeHtml';
 
 interface LabelConfigPanelProps {
   store: Store;
@@ -85,12 +86,8 @@ export const LabelConfigPanel: React.FC<LabelConfigPanelProps> = ({ store, onSav
   };
   const handleSave = () => persistConfig(config);
 
-  const handleTestPrint = () => {
+  const handleTestPrint = async () => {
     const rows = Math.max(1, Math.floor(config.rows || 1));
-    const rowGap = config.rowGap || 0;
-    const totalWidth = (config.width * config.columns) + (config.columnGap * (config.columns - 1));
-    const totalHeight = (config.height * rows) + (rowGap * (rows - 1));
-    const centerOffset = config.centerOffset || 0;
 
     // Create a hidden iframe for printing to avoid "about:blank" title issues
     let printFrame = document.getElementById('label-print-frame') as HTMLIFrameElement;
@@ -109,162 +106,35 @@ export const LabelConfigPanel: React.FC<LabelConfigPanelProps> = ({ store, onSav
     const frameDoc = printFrame.contentWindow?.document;
     if (!frameDoc) return;
 
-    // Patch to remove headers/footers by setting empty title
-    frameDoc.title = "\u200E";
-
-    const labelsHtml = Array.from({ length: config.columns * rows }).map((_, i) => {
+    const page: PrintableLabelItem[] = Array.from({ length: config.columns * rows }).map((_, i) => {
       const colIndex = i % config.columns;
-      const isFirstCol = colIndex === 0;
-      const isLastCol = colIndex === config.columns - 1;
-      
-      return `
-        <div class="label">
-          <div class="label-inner" style="${isFirstCol ? `padding-left: ${2 + centerOffset}mm;` : ''} ${isLastCol ? `padding-right: ${2 + centerOffset}mm;` : ''}">
-            <div class="store-name">${store.receiptName || store.name}</div>
-            <div class="product-name">PRODUCTO DE PRUEBA</div>
-            <svg class="barcode" 
-              jsbarcode-value="SKU-TEST-${i + 1}"
-              jsbarcode-format="CODE128"
-              jsbarcode-width="${config.barcodeWidth}"
-              jsbarcode-height="${config.barcodeHeight}"
-              jsbarcode-displayValue="false"
-              jsbarcode-margin="0"
-            ></svg>
-            <div class="sku">SKU-TEST-${i + 1}</div>
-            <div class="cipher">180326-ABCDE</div>
-            <div class="price">$ 99.999</div>
-          </div>
-        </div>
-      `;
-    }).join('');
+      return {
+        storeName: store.receiptName || store.name || 'Boutique',
+        productName: `PRUEBA ${i + 1}`,
+        barcodeValue: `SKU-TEST-${i + 1}`,
+        sku: `SKU-TEST-${i + 1}`,
+        priceText: '$ 99.999',
+        isFirstCol: config.columns > 1 && colIndex === 0,
+        isLastCol: config.columns > 1 && colIndex === config.columns - 1,
+      };
+    });
 
+    const html = buildLabelPrintDocument({
+      config,
+      pages: [page],
+      nowrapProductName: true,
+      applyCenterOffset: true,
+    });
     frameDoc.open();
-    frameDoc.write(`
-      <html>
-        <head>
-          <title> </title>
-          <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
-          <style>
-            * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            @page { 
-              size: ${totalWidth}mm ${totalHeight}mm;
-              margin: 0 !important; 
-            }
-            @media print {
-              html, body {
-                margin: 0 !important;
-                padding: 0 !important;
-              }
-              header, footer, nav, aside { display: none !important; }
-              @page { margin: 0; }
-            }
-            body { 
-              margin: 0; 
-              padding: 0;
-              font-family: 'Courier New', Courier, monospace; 
-              background-color: white;
-            }
-            .container {
-              display: grid;
-              grid-template-columns: repeat(${config.columns}, ${config.width}mm);
-              grid-template-rows: repeat(${rows}, ${config.height}mm);
-              column-gap: ${config.columnGap}mm;
-              row-gap: ${rowGap}mm;
-              width: ${totalWidth}mm;
-              height: ${totalHeight}mm;
-              max-height: ${totalHeight}mm;
-              margin-left: ${config.horizontalOffset || 0}mm;
-              margin-top: ${config.verticalOffset || 0}mm;
-              page-break-after: always;
-              break-after: page;
-              page-break-inside: avoid;
-              align-items: center;
-              justify-content: start;
-              overflow: hidden;
-            }
-            .label { 
-              width: ${config.width}mm; 
-              height: ${config.height}mm; 
-              max-height: ${config.height}mm;
-              position: relative;
-              overflow: hidden;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            }
-            .label-inner {
-              display: flex; 
-              flex-direction: column; 
-              justify-content: center; 
-              align-items: center;
-              text-align: center;
-              width: 100%;
-              height: 100%;
-              padding: 1mm;
-              overflow: hidden;
-              line-height: 1.1;
-              ${config.orientation === 'landscape' ? `
-                width: ${config.height}mm;
-                height: ${config.width}mm;
-                position: absolute;
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, -50%) rotate(-90deg);
-                transform-origin: center;
-              ` : `
-                width: 100%;
-                height: 100%;
-              `}
-            }
-            .store-name { font-size: ${config.fontSize * 0.8}pt; font-weight: bold; text-transform: uppercase; margin-bottom: 0.5mm; }
-            .product-name { font-size: ${config.fontSize}pt; font-weight: bold; text-transform: uppercase; margin-bottom: 0.5mm; white-space: nowrap; overflow: hidden; width: 100%; }
-            .barcode { 
-              width: auto;
-              max-width: 98%; 
-              height: auto; 
-              margin: 0.2mm 0;
-              shape-rendering: crispEdges;
-            }
-            .sku { font-size: ${config.fontSize * 0.9}pt; font-weight: bold; }
-            .cipher { font-size: ${config.fontSize * 0.8}pt; font-weight: bold; border-top: 0.2mm solid #000; padding-top: 0.5mm; margin-top: 0.5mm; }
-            .price { font-size: ${config.fontSize * 1.2}pt; font-weight: black; margin-top: 0.5mm; }
-          </style>
-        </head>
-        <body>
-          <div class="container">
-            ${Array.from({ length: config.columns * rows }).map((_, i) => `
-              <div class="label">
-                <div class="label-inner" style="${i === 0 ? `padding-left: ${2 + centerOffset}mm;` : ''} ${i === config.columns - 1 ? `padding-right: ${2 + centerOffset}mm;` : ''}">
-                  <div class="store-name">${store.receiptName || store.name}</div>
-                  <div class="product-name">PRUEBA ${i + 1}</div>
-                  <svg class="barcode" 
-                    jsbarcode-value="SKU-TEST-${i + 1}"
-                    jsbarcode-format="CODE128"
-                    jsbarcode-width="${config.barcodeWidth}"
-                    jsbarcode-height="${config.barcodeHeight}"
-                    jsbarcode-displayValue="false"
-                    jsbarcode-margin="0"
-                  ></svg>
-                  <div class="sku">SKU-TEST-${i + 1}</div>
-                  <div class="price">$ 99.999</div>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-          <script>
-            window.onload = () => {
-              JsBarcode(".barcode").init();
-              document.title = "";
-              setTimeout(() => {
-                window.focus();
-                window.print();
-              }, 600);
-            };
-          </script>
-        </body>
-      </html>
-    `);
+    frameDoc.write(html);
     frameDoc.close();
+    frameDoc.title = '';
+
+    await renderBarcodesInDocument(frameDoc);
+    setTimeout(() => {
+      printFrame.contentWindow?.focus();
+      printFrame.contentWindow?.print();
+    }, 150);
   };
 
   return (

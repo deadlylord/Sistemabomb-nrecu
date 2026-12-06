@@ -27,7 +27,16 @@ export function resolveFirebaseConfig(env: Record<string, string | undefined>) {
   const missing = Object.entries(firebaseConfig).filter(([key, value]) => !['databaseURL', 'measurementId'].includes(key) && !value).map(([key]) => key);
   if (missing.length) throw new Error(`Firebase configuration is incomplete for ${appEnv}: ${missing.join(', ')}`);
   const productionId = env.VITE_FIREBASE_PRODUCTION_PROJECT_ID || productionWebConfig.projectId;
+  const productionIds = [productionWebConfig.projectId, productionId].filter(Boolean) as string[];
   if (appEnv === 'production' && (useEmulators || firebaseConfig.projectId !== productionId)) throw new Error('Safety guard: production must use its production Firebase project without emulators.');
-  if (appEnv !== 'production' && !useEmulators && [productionWebConfig.projectId, productionId].includes(firebaseConfig.projectId!)) throw new Error(`Safety guard: ${appEnv} cannot use production Firebase.`);
+  if (appEnv !== 'production' && !useEmulators) {
+    const matchesProduction = [
+      firebaseConfig.projectId,
+      firebaseConfig.storageBucket,
+      firebaseConfig.authDomain,
+      firebaseConfig.databaseURL,
+    ].some(value => typeof value === 'string' && productionIds.some(prodId => value.includes(prodId)));
+    if (matchesProduction) throw new Error(`Safety guard: ${appEnv} cannot use production Firebase.`);
+  }
   return { appEnv, useEmulators, firebaseConfig };
 }

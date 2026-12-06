@@ -3,6 +3,7 @@ import { useAsyncScope } from '../services/useAsyncScope';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Sale, Product, Store, Category, CartItem } from '../types';
 import { analyzeSalesData, generateStrategicReport } from '../services/geminiService';
+import MarkdownText from './MarkdownText';
 import { SparklesIcon, CrossIcon, FileTextIcon } from './Icons';
 
 interface ReportsModalProps {
@@ -15,21 +16,9 @@ interface ReportsModalProps {
   categories: Category[];
 }
 
-// A simple markdown to HTML renderer
-const SimpleMarkdownRenderer: React.FC<{ content: string }> = ({ content }) => {
-    const htmlContent = useMemo(() => {
-        return content
-            .replace(/^### (.*$)/gim, '<h3 class="text-lg font-bold text-gray-800 dark:text-text-light mt-4 mb-2">$1</h3>')
-            .replace(/^## (.*$)/gim, '<h2 class="text-xl font-bold text-accent mt-6 mb-3 border-b-2 border-accent/30 pb-1">$1</h2>')
-            .replace(/^\* (.*$)/gim, '<li class="ml-5 list-disc">$1</li>')
-            .replace(/\*\*(.*?)\*\*/g, '<strong class="font-bold text-accent">$1</strong>')
-            .replace(/\n/g, '<br />')
-            .replace(/<br \/><li>/g, '<li>') // Fix extra space before list items
-            .replace(/<\/li><br \/>/g, '</li>');
-    }, [content]);
-
-    return <div className="prose dark:prose-invert max-w-none" dangerouslySetInnerHTML={{ __html: htmlContent }} />;
-};
+const SimpleMarkdownRenderer: React.FC<{ content: string }> = ({ content }) => (
+  <MarkdownText content={content} className="prose dark:prose-invert max-w-none" />
+);
 
 
 const ReportsModal: React.FC<ReportsModalProps> = ({ companyId, isOpen, onClose, allSales: rawAllSales, allInventory: rawAllInventory, stores: rawStores, categories }) => {

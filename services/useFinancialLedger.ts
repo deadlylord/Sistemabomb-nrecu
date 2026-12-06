@@ -84,13 +84,15 @@ export function useFinancialLedger({ companyId, storeId, storeIds, scopeKey, acc
     }, () => setError('No se pudieron cargar los movimientos del mes.'));
   }, [key, month, indexed, allowed, showClosures, validate]);
 
+  const fullSearchActive = search.trim().length >= 2 || Boolean(rangeStart || rangeEnd);
+
   useEffect(() => {
-    if (!indexed || !allowed || search || rangeStart || rangeEnd) return;
+    if (!indexed || !allowed || fullSearchActive) return;
     const base = collection(db, `${rootPath(companyId, storeId)}/accounts/${accountType}/entries`);
     return onSnapshot(query(base, orderBy('ledgerTime', 'desc'), limit(LEDGER_PAGE_SIZE)), snapshot => {
       setAccount({ key: accountKey, rows: validate(snapshot.docs.map(d => ({ ...d.data(), id: d.id }))), cursor: snapshot.docs.at(-1), more: snapshot.size === LEDGER_PAGE_SIZE });
     }, () => setError('No se pudo cargar la página del libro.'));
-  }, [accountKey, indexed, allowed, validate, search, rangeStart, rangeEnd]);
+  }, [accountKey, indexed, allowed, validate, fullSearchActive]);
 
   useEffect(() => {
     if (!enabled || !showGlobal) return;
@@ -176,21 +178,47 @@ export function useFinancialLedger({ companyId, storeId, storeIds, scopeKey, acc
       setAccount(previous => previous.key !== accountKey ? previous : { key: accountKey, rows: [...new Map([...previous.rows, ...rows].map(r => [r.id, r])).values()], cursor: page.docs.at(-1), more: page.size === LEDGER_PAGE_SIZE });
     } finally { setReading(false); }
   }, [indexed, account, accountKey, reading, validate]);
+  const loadedAccountRangeRef = useRef<string | null>(null);
+  const activeAccountBalance = summary?.accounts?.[accountType];
+  const syncToken = (rangeStart || rangeEnd)
+    ? `rev:${summary?.revision ?? ''}`
+    : `bal:${activeAccountBalance ?? ''}`;
+
   useEffect(() => {
-    if (!indexed || !(search || rangeStart || rangeEnd)) { setReading(false); return; }
+    if (!indexed || !fullSearchActive) {
+      loadedAccountRangeRef.current = null;
+      setReading(false);
+      return;
+    }
+    const cacheKey = `${accountKey}|${rangeStart}|${rangeEnd}|${syncToken}`;
+    if (loadedAccountRangeRef.current === cacheKey) {
+      setReading(false);
+      return;
+    }
     let current = true;
     const timer = setTimeout(() => {
       setReading(true);
-      readAccount().then(({ rows, newerTotal }) => { if (current) setAccount({ key: accountKey, rows, newerTotal, more: false }); }).catch(() => { if (current) setError('No se pudo completar la búsqueda.'); }).finally(() => { if (current) setReading(false); });
+      readAccount()
+        .then(({ rows, newerTotal }) => {
+          if (!current) return;
+          loadedAccountRangeRef.current = cacheKey;
+          setAccount({ key: accountKey, rows, newerTotal, more: false });
+        })
+        .catch(() => {
+          if (current) setError('No se pudo completar la búsqueda.');
+        })
+        .finally(() => {
+          if (current) setReading(false);
+        });
     }, 300);
     return () => { current = false; clearTimeout(timer); };
-  }, [accountKey, indexed, search, rangeStart, rangeEnd, summary?.revision]);
+  }, [accountKey, indexed, fullSearchActive, rangeStart, rangeEnd, syncToken, readAccount]);
 
   useEffect(() => {
-    if (!indexed) return;
+    if (!indexed || fullSearchActive) return;
     setAccount(previous => previous.key !== accountKey || previous.rows.length <= LEDGER_PAGE_SIZE ? previous :
       { ...previous, rows: previous.rows.slice(0, LEDGER_PAGE_SIZE), more: true });
-  }, [accountKey, indexed, summary?.revision]);
+  }, [accountKey, indexed, fullSearchActive, summary?.revision]);
 
   const activeRows = useMemo(() => {
     if (!indexed) return [];

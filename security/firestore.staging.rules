@@ -1,45 +1,60 @@
-// STAGING PROTOTYPE. Identity is issued by the staging server, never by POS
-// form fields. sellers contains public profile fields only; password hashes,
-// login aliases, attempt counters and projection state are server-private.
+// STAGING RULES (hardened & expression-budget optimized).
+// Identity is issued by the staging server, never by POS form fields.
+// sellers contains public profile fields only; password hashes, login aliases,
+// attempt counters and projection state are server-private.
 // Authoritative ownership is companyId plus the actual stores document.
-// Existing operational records may omit companyId; reads resolve their store.
-// New/updated records must include companyId and cannot change ownership.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signed() {
-      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'custom'
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'custom'
         && request.auth.token.identityVersion == 1;
     }
     function profile() { return get(/databases/$(database)/documents/sellers/$(request.auth.token.sellerId)).data; }
     function role() { return get(/databases/$(database)/documents/roles/$(request.auth.token.roleId)).data; }
     function company() { return get(/databases/$(database)/documents/companies/$(request.auth.token.companyId)).data; }
-    function live() { return signed() && liveSigned(); }
-    function liveSigned() {
-      let user = profile();
-      let actualRole = role();
-      let actualCompany = company();
-      let actualStore = get(/databases/$(database)/documents/stores/$(request.auth.token.storeId)).data;
-      return user.get('isDisabled', false) == false
-        && user.companyId == request.auth.token.companyId && user.storeId == request.auth.token.storeId
-        && user.roleId == request.auth.token.roleId && user.get('authVersion', 0) == request.auth.token.authVersion
-        && actualRole.companyId == request.auth.token.companyId && actualRole.get('isDisabled', false) == false
-        && actualCompany.get('isDisabled', false) == false && !(actualCompany.get('status', 'active') in ['suspended', 'inactive'])
-        && actualStore.get('companyId', 'default_company') == request.auth.token.companyId
-        && actualStore.get('isDisabled', false) == false && actualStore.get('status', 'active') != 'inactive';
-    }
     function owner() { return request.auth.token.sellerId == '-OYqLOlA2gyy_TrUtzf2'; }
-    // Evaluate the live delegated grant once per check. Repeating the full get
-    // expression for every field exhausts the rule expression budget on pairs.
     function activeDeveloperGrant() {
       let grant = get(/databases/$(database)/documents/platformDevelopers/$(request.auth.token.sellerId)).data;
       return grant.active == true && grant.role == 'developer'
         && grant.grantedBy == '-OYqLOlA2gyy_TrUtzf2';
     }
-    function developer() {
-      return request.auth.token.platformDeveloper == true && (owner() || activeDeveloperGrant());
+    function isDev() {
+      return request.auth.token.get('platformDeveloper', false) == true
+        && (owner() || activeDeveloperGrant());
     }
-    function administrator() { return (role().get('userType', 'seller') == 'admin' || role().name in ['Administrator', 'Administrador', 'Admin'] || role().permissions.hasAny(['role_manager','ceo_center'])); }
+    function isAdminRole(r) {
+      return r.get('userType', '') != 'seller'
+        && (r.get('userType', '') == 'admin'
+          || r.name in ['Administrator', 'Administrador', 'Admin']
+          || r.permissions.hasAny(['role_manager', 'ceo_center']));
+    }
+    function liveWith(r, c) {
+      let user = profile();
+      let st = get(/databases/$(database)/documents/stores/$(request.auth.token.storeId)).data;
+      return user.get('isDisabled', false) == false
+        && user.companyId == request.auth.token.companyId
+        && user.storeId == request.auth.token.storeId
+        && user.roleId == request.auth.token.roleId
+        && user.get('authVersion', 0) == request.auth.token.authVersion
+        && r.companyId == request.auth.token.companyId
+        && r.get('isDisabled', false) == false
+        && c.get('isDisabled', false) == false
+        && !(c.get('status', 'active') in ['suspended', 'inactive'])
+        && st.get('companyId', 'default_company') == request.auth.token.companyId
+        && st.get('isDisabled', false) == false
+        && st.get('status', 'active') != 'inactive';
+    }
+    function live() { return signed() && liveWith(role(), company()); }
+    function roleHasAny(r, c, dev, permissions) {
+      let allowed = c.get('allowedViews', []);
+      return dev
+        || (r.permissions.hasAny(permissions)
+          && (allowed.size() == 0
+            || allowed.hasAny(permissions)
+            || (permissions.hasAny(['warehouse']) && allowed.hasAny(['inventory']))));
+    }
     function validVerificationCutoff(data) {
       let cutoff = data.get('inventoryVerificationCutoffMinutes', null);
       return cutoff == null || cutoff is int && cutoff >= 0 && cutoff < 1440;
@@ -60,50 +75,78 @@ service cloud.firestore {
         || verificationOpen(after.storeId);
     }
     function storeCompany(id) { return get(/databases/$(database)/documents/stores/$(id)).data.get('companyId', 'default_company'); }
-    function scoped(data) {
-      return (developer() || data.get('companyId', '') == request.auth.token.companyId
+    function scopedWith(data, dev) {
+      return dev
+        || data.get('companyId', '') == request.auth.token.companyId
         || data.get('storeId', '') != '' && storeCompany(data.storeId) == request.auth.token.companyId
         || data.get('fromStoreId', '') != '' && storeCompany(data.fromStoreId) == request.auth.token.companyId
-        || data.get('tienda', '') != '' && data.tienda != 'all' && storeCompany(data.tienda) == request.auth.token.companyId);
+        || data.get('tienda', '') != '' && data.tienda != 'all' && storeCompany(data.tienda) == request.auth.token.companyId;
     }
-    function hasAny(permissions) { return developer() || role().permissions.hasAny(permissions); }
     function validId(value) { return value is string && value.size() > 0 && value.size() <= 128 && !value.matches('.*[/].*'); }
     function optionalString(data, field, max) { return !(field in data) || data[field] is string && data[field].size() <= max; }
     function optionalStore(data, field) { return !(field in data) || data[field] == null || data[field] == '' || validId(data[field]) && storeCompany(data[field]) == data.companyId; }
-    function validScope(data) {
+    function optionalTienda(data) { return !('tienda' in data) || data.tienda == null || data.tienda == '' || data.tienda == 'all' || validId(data.tienda) && storeCompany(data.tienda) == data.companyId; }
+    function validCompanyScope(data, dev) {
       return data is map && validId(data.companyId)
-        && (developer() || data.companyId == request.auth.token.companyId)
-        && optionalStore(data, 'storeId') && optionalStore(data, 'fromStoreId') && optionalStore(data, 'toStoreId')
-        && optionalStore(data, 'debtStoreId') && optionalStore(data, 'physicalStoreId')
-        && optionalString(data, 'description', 10000) && optionalString(data, 'name', 200)
-        && optionalString(data, 'registeredBy', 200) && optionalString(data, 'date', 80);
+        && (dev || data.companyId == request.auth.token.companyId);
+    }
+    function validOperationalScope(data, dev) {
+      return validCompanyScope(data, dev)
+        && optionalStore(data, 'storeId')
+        && optionalStore(data, 'fromStoreId')
+        && optionalStore(data, 'toStoreId')
+        && optionalTienda(data)
+        && optionalString(data, 'description', 10000)
+        && optionalString(data, 'name', 200)
+        && optionalString(data, 'registeredBy', 200)
+        && optionalString(data, 'date', 80);
+    }
+    function validOperationalUpdateScope(data, dev) {
+      return validCompanyScope(data, dev)
+        && optionalString(data, 'description', 10000)
+        && optionalString(data, 'name', 200)
+        && optionalString(data, 'registeredBy', 200)
+        && optionalString(data, 'date', 80);
     }
     function sameOwner(before, after) {
       return before.get('companyId', after.companyId) == after.companyId
         && before.get('storeId', '') == after.get('storeId', '')
         && before.get('fromStoreId', '') == after.get('fromStoreId', '')
-        && before.get('toStoreId', '') == after.get('toStoreId', '');
+        && before.get('toStoreId', '') == after.get('toStoreId', '')
+        && before.get('tienda', '') == after.get('tienda', '');
     }
-    function storeVisible(data, name) {
-      return scoped(data) && (administrator() || developer() || name in ['incidents', 'layaways']
+    function storeVisibleRead(data, name, dev, admin) {
+      return scopedWith(data, dev) && (admin || dev || name in ['incidents', 'layaways']
+        || data.get('storeId', '') == request.auth.token.storeId
+        || data.get('tienda', '') == request.auth.token.storeId);
+    }
+    function storeVisibleWrite(data, dev, admin) {
+      return scopedWith(data, dev) && (admin || dev
         || data.get('storeId', '') == request.auth.token.storeId
         || data.get('tienda', '') == request.auth.token.storeId);
     }
     function operational(name) {
       return name in ['inventory', 'sales', 'purchases', 'heldCarts', 'layaways', 'incidents', 'productHistory', 'stockTakes', 'pendingDetailedVerifications', 'detailedVerificationHistory', 'tagScanningSessions', 'expenses', 'expenseCategories', 'giftVouchers', 'loans', 'payrollHistory', 'loginHistory', 'accountingChatHistory', 'dailyNotes', 'daily_notes', 'customers', 'inventoryTransfers'];
     }
-    function moduleAccess(name) {
-      return developer() || name in ['incidents', 'layaways', 'loginHistory']
-        || name in ['inventory', 'sales', 'heldCarts', 'customers', 'giftVouchers', 'productHistory'] && hasAny(['pos', 'inventory', 'dashboard', 'accounting', 'ceo_center', 'purchases', 'stock_take_history', 'tag_scanning', 'customers', 'gift_vouchers', 'financial_reconciliation', 'payroll'])
-        || name == 'inventoryTransfers' && administrator()
-        || name in ['purchases'] && hasAny(['purchases', 'dashboard', 'accounting', 'ceo_center'])
-        || name in ['stockTakes', 'pendingDetailedVerifications', 'detailedVerificationHistory', 'tagScanningSessions'] && hasAny(['stock_take_history', 'inventory', 'tag_scanning'])
-        || name in ['expenses', 'expenseCategories', 'loans', 'accountingChatHistory'] && hasAny(['financial_reconciliation', 'accounting', 'dashboard', 'ceo_center'])
-        || name == 'payrollHistory' && hasAny(['payroll'])
-        || name in ['dailyNotes', 'daily_notes'] && hasAny(['dashboard', 'ceo_center', 'financial_reconciliation']);
+    function modulePermissions(name) {
+      return name in ['inventory', 'sales', 'heldCarts', 'customers', 'giftVouchers', 'productHistory']
+          ? ['pos', 'inventory', 'dashboard', 'accounting', 'ceo_center', 'purchases', 'stock_take_history', 'tag_scanning', 'customers', 'gift_vouchers', 'financial_reconciliation', 'payroll']
+        : name == 'purchases' ? ['purchases', 'dashboard', 'accounting', 'ceo_center']
+        : name in ['stockTakes', 'pendingDetailedVerifications', 'detailedVerificationHistory'] ? ['pos', 'stock_take_history', 'inventory']
+        : name == 'tagScanningSessions' ? ['tag_scanning', 'inventory', 'stock_take_history']
+        : name in ['expenses', 'expenseCategories', 'loans', 'accountingChatHistory'] ? ['financial_reconciliation', 'accounting', 'dashboard', 'ceo_center']
+        : name == 'payrollHistory' ? ['payroll']
+        : name in ['dailyNotes', 'daily_notes'] ? ['dashboard', 'ceo_center', 'financial_reconciliation', 'pos']
+        : [];
     }
-    function validFinancial(data) {
-      return validScope(data) && validId(data.storeId)
+    function moduleAccessWith(name, r, c, dev, admin) {
+      return dev
+        || name in ['incidents', 'layaways', 'loginHistory']
+        || (name == 'inventoryTransfers' && admin)
+        || roleHasAny(r, c, false, modulePermissions(name));
+    }
+    function validFinancialFields(data) {
+      return data is map && validId(data.storeId)
         && data.keys().hasOnly(['id','companyId','date','storeId','accountType','amount','type','description','category','subCategory','registeredBy','relatedRecordId','isConfirmed','debtStoreId','affectsCashBalance','excludeFromAccounting'])
         && data.amount is number && data.amount >= -1000000000000 && data.amount <= 1000000000000
         && data.accountType in ['cash', 'qr', 'addi', 'sistecredito']
@@ -118,9 +161,9 @@ service cloud.firestore {
         && (!('excludeFromAccounting' in data) || data.excludeFromAccounting is bool);
     }
     function financialPair(id, data) {
-      return !('relatedRecordId' in data) || data.relatedRecordId == '' || validPair(id,data);
+      return !('relatedRecordId' in data) || data.relatedRecordId == '' || validPair(id, data);
     }
-    function validPair(id,data) {
+    function validPair(id, data) {
       let mate = getAfter(/databases/$(database)/documents/financialRecords/$(data.relatedRecordId)).data;
       return validId(data.relatedRecordId) && data.relatedRecordId != id
         && mate.relatedRecordId == id && mate.companyId == data.companyId
@@ -128,8 +171,6 @@ service cloud.firestore {
         && mate.date == data.date && mate.accountType == data.accountType
         && (mate.amount == data.amount || mate.amount == -data.amount);
     }
-    // inventory.warehouseUnits: optional nonnegative integer, server-managed.
-    // No extra document reads: prevent deletion/reclassification while bodega owns units.
     function validWarehouseInventory(data) {
       return data.get('warehouseUnits', 0) is int && data.get('warehouseUnits', 0) >= 0;
     }
@@ -141,100 +182,254 @@ service cloud.firestore {
         && after.get('warehouseUnits', 0) == before.get('warehouseUnits', 0)
         && (before.get('warehouseUnits', 0) == 0 || after.categoryId == before.categoryId);
     }
-    function validOperational(name, id, data) {
-      return name == 'financialRecords'
-        ? validFinancial(data) && financialPair(id,data)
-        : validScope(data)
-          && (name != 'financialRecordsHistory' ||
-            (data.get('previousState',null) == null || validScope(data.previousState))
-            && (data.get('newState',null) == null || validScope(data.newState))
-            && (data.get('relatedPreviousState',null) == null || validScope(data.relatedPreviousState))
-            && (data.get('relatedNewState',null) == null || validScope(data.relatedNewState)))
-          && (name != 'loginHistory' || data.sellerId == request.auth.token.sellerId);
-    }
     function validAuditState(state, companyId) {
-      return state == null || state.get('companyId',companyId) == companyId
-        && storeCompany(state.storeId) == companyId && (!('debtStoreId' in state) || state.debtStoreId == null || state.debtStoreId == '' || storeCompany(state.debtStoreId) == companyId);
+      return state == null || state.get('companyId', companyId) == companyId
+        && storeCompany(state.storeId) == companyId
+        && (!('debtStoreId' in state) || state.debtStoreId == null || state.debtStoreId == '' || storeCompany(state.debtStoreId) == companyId);
     }
-    function validAudit(data) {
-      return validScope(data) && validId(data.recordId)
+    function validAuditWith(data, dev) {
+      return validCompanyScope(data, dev) && optionalStore(data, 'storeId') && validId(data.recordId)
         && data.action in ['create','update','delete','restore']
-        && validAuditState(data.get('previousState',null),data.companyId)
-        && validAuditState(data.get('newState',null),data.companyId)
-        && validAuditState(data.get('relatedPreviousState',null),data.companyId)
-        && validAuditState(data.get('relatedNewState',null),data.companyId);
+        && validAuditState(data.get('previousState', null), data.companyId)
+        && validAuditState(data.get('newState', null), data.companyId)
+        && validAuditState(data.get('relatedPreviousState', null), data.companyId)
+        && validAuditState(data.get('relatedNewState', null), data.companyId);
     }
+
+    function canReadFinancial(isGet) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['financial_reconciliation', 'accounting', 'dashboard', 'ceo_center'])
+        && ((isGet && resource == null) || storeVisibleRead(resource.data, 'financialRecords', dev, admin));
+    }
+    function canCreateFinancial(id) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['financial_reconciliation', 'accounting'])
+        && (admin || dev || request.resource.data.storeId == request.auth.token.storeId)
+        && validCompanyScope(request.resource.data, dev)
+        && storeCompany(request.resource.data.storeId) == request.resource.data.companyId
+        && optionalStore(request.resource.data, 'debtStoreId')
+        && financialPair(id, request.resource.data);
+    }
+    function canUpdateFinancial(id) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['financial_reconciliation', 'accounting'])
+        && (dev || resource.data.get('companyId', '') == request.auth.token.companyId || storeCompany(resource.data.storeId) == request.auth.token.companyId)
+        && (admin || dev || resource.data.storeId == request.auth.token.storeId)
+        && validCompanyScope(request.resource.data, dev)
+        && storeCompany(request.resource.data.storeId) == request.resource.data.companyId
+        && optionalStore(request.resource.data, 'debtStoreId')
+        && financialPair(id, request.resource.data);
+    }
+    function canDeleteFinancial() {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['financial_reconciliation', 'accounting'])
+        && storeVisibleWrite(resource.data, dev, admin);
+    }
+    function canReadFinancialHistory(isGet) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['financial_reconciliation', 'accounting'])
+        && ((isGet && resource == null) || storeVisibleRead(resource.data, 'financialRecordsHistory', dev, admin));
+    }
+    function canCreateFinancialHistory() {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['financial_reconciliation', 'accounting'])
+        && (admin || dev || request.resource.data.storeId == request.auth.token.storeId)
+        && validAuditWith(request.resource.data, dev);
+    }
+    function canCreateStore(id) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['stores', 'settings'])
+        && validCompanyScope(request.resource.data, dev)
+        && optionalString(request.resource.data, 'name', 200);
+    }
+    function canUpdateStore(id) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && (dev || resource.data.get('companyId', 'default_company') == request.auth.token.companyId)
+        && validCompanyScope(request.resource.data, dev)
+        && optionalString(request.resource.data, 'name', 200)
+        && (!changed.hasAny(['inventoryVerificationCutoffMinutes'])
+          || resource.data.get('companyId', 'default_company') == request.auth.token.companyId
+            && admin && validVerificationCutoff(request.resource.data))
+        && (roleHasAny(r, c, dev, ['stores', 'settings'])
+          || (admin || dev || id == request.auth.token.storeId)
+            && changed.hasOnly(['nextInvoiceNumber'])
+            && request.resource.data.nextInvoiceNumber is int
+            && request.resource.data.nextInvoiceNumber == resource.data.get('nextInvoiceNumber', 1) + 1);
+    }
+    function canCreateCategory() {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['inventory', 'settings'])
+        && validCompanyScope(request.resource.data, dev);
+    }
+    function canUpdateCategory() {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['inventory', 'settings'])
+        && scopedWith(resource.data, dev)
+        && validCompanyScope(request.resource.data, dev);
+    }
+    function canDeleteCategory() {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      return liveWith(r, c)
+        && roleHasAny(r, c, dev, ['inventory', 'settings'])
+        && scopedWith(resource.data, dev);
+    }
+    function canReadProjection(companyId, storeId, permissions) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && (dev || companyId == request.auth.token.companyId && storeCompany(storeId) == companyId && (admin || storeId == request.auth.token.storeId))
+        && roleHasAny(r, c, dev, permissions);
+    }
+    function canReadOperational(name, isGet) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && moduleAccessWith(name, r, c, dev, admin)
+        && ((isGet && resource == null)
+          || (storeVisibleRead(resource.data, name, dev, admin)
+            && (!isGet || dev || resource.data.get('companyId', request.auth.token.companyId) == request.auth.token.companyId)));
+    }
+    function canCreateOperational(name) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && moduleAccessWith(name, r, c, dev, admin)
+        && validOperationalScope(request.resource.data, dev)
+        && storeVisibleWrite(request.resource.data, dev, admin)
+        && newVerificationAllowed(name, request.resource.data);
+    }
+    function canUpdateOperational(name) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      return liveWith(r, c)
+        && moduleAccessWith(name, r, c, dev, admin)
+        && storeVisibleWrite(resource.data, dev, admin)
+        && validOperationalUpdateScope(request.resource.data, dev)
+        && verificationUpdateAllowed(name, resource.data, request.resource.data);
+    }
+    function canDeleteOperational(name) {
+      let r = role();
+      let c = company();
+      let dev = isDev();
+      let admin = isAdminRole(r);
+      let sellerDeletable = name in ['heldCarts', 'pendingDetailedVerifications', 'tagScanningSessions', 'dailyNotes', 'daily_notes'];
+      return liveWith(r, c)
+        && moduleAccessWith(name, r, c, dev, admin)
+        && (admin || dev || sellerDeletable)
+        && storeVisibleWrite(resource.data, dev, admin);
+    }
+
     match /financialRecords/{id} {
-      allow get: if live() && hasAny(['financial_reconciliation','accounting','dashboard','ceo_center']) && (resource == null || storeVisible(resource.data,'financialRecords'));
-      allow list: if live() && hasAny(['financial_reconciliation','accounting','dashboard','ceo_center']) && storeVisible(resource.data,'financialRecords');
-      allow create: if live() && hasAny(['financial_reconciliation','accounting']) && (administrator() || request.resource.data.storeId == request.auth.token.storeId) && validFinancial(request.resource.data) && financialPair(id,request.resource.data);
-      allow update: if live() && hasAny(['financial_reconciliation','accounting']) && scoped(resource.data) && (administrator() || resource.data.storeId == request.auth.token.storeId) && sameOwner(resource.data,request.resource.data) && validFinancial(request.resource.data) && financialPair(id,request.resource.data);
-      allow delete: if live() && hasAny(['financial_reconciliation','accounting']) && storeVisible(resource.data,'financialRecords') && (!('relatedRecordId' in resource.data) || !existsAfter(/databases/$(database)/documents/financialRecords/$(resource.data.relatedRecordId)));
+      allow get: if signed() && canReadFinancial(true);
+      allow list: if signed() && canReadFinancial(false);
+      allow create: if signed() && validFinancialFields(request.resource.data) && canCreateFinancial(id);
+      allow update: if signed() && sameOwner(resource.data, request.resource.data) && validFinancialFields(request.resource.data) && canUpdateFinancial(id);
+      allow delete: if signed() && (!('relatedRecordId' in resource.data) || resource.data.relatedRecordId == null || resource.data.relatedRecordId == '' || !existsAfter(/databases/$(database)/documents/financialRecords/$(resource.data.relatedRecordId))) && canDeleteFinancial();
     }
     match /financialRecordsHistory/{id} {
-      allow get: if live() && hasAny(['financial_reconciliation','accounting']) && (resource == null || storeVisible(resource.data,'financialRecordsHistory'));
-      allow list: if live() && hasAny(['financial_reconciliation','accounting']) && storeVisible(resource.data,'financialRecordsHistory');
-      allow create: if live() && hasAny(['financial_reconciliation','accounting']) && (administrator() || request.resource.data.storeId == request.auth.token.storeId) && validAudit(request.resource.data);
+      allow get: if signed() && canReadFinancialHistory(true);
+      allow list: if signed() && canReadFinancialHistory(false);
+      allow create: if signed() && canCreateFinancialHistory();
       allow update, delete: if false;
     }
     match /companies/{id} {
-      allow read: if live() && (id == request.auth.token.companyId || developer());
+      allow read: if signed() && live() && (id == request.auth.token.companyId || isDev());
       allow write: if false;
     }
     match /stores/{id} {
-      allow get: if live() && (resource == null || scoped(resource.data));
-      allow list: if live() && scoped(resource.data);
-      allow create: if live() && hasAny(['stores','settings']) && validScope(request.resource.data) && validId(id)
-        && !request.resource.data.keys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible', 'inventoryVerificationCutoffMinutes']);
-      allow update: if live() && scoped(resource.data) && validScope(request.resource.data) && sameOwner(resource.data,request.resource.data)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible'])
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryVerificationCutoffMinutes'])
-          || scoped(resource.data) && resource.data.get('companyId', 'default_company') == request.auth.token.companyId
-            && role().get('userType', '') != 'seller' && administrator() && validVerificationCutoff(request.resource.data))
-        && (hasAny(['stores','settings']) || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextInvoiceNumber']) && request.resource.data.nextInvoiceNumber is int && request.resource.data.nextInvoiceNumber == resource.data.nextInvoiceNumber + 1);
+      allow get: if signed() && live() && (resource == null || scopedWith(resource.data, isDev()));
+      allow list: if signed() && live() && scopedWith(resource.data, isDev());
+      allow create: if signed() && validId(id) && !request.resource.data.keys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible', 'inventoryVerificationCutoffMinutes']) && canCreateStore(id);
+      allow update: if signed() && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['warehouseSendEnabled', 'warehouseCategoryVisible']) && sameOwner(resource.data, request.resource.data) && canUpdateStore(id);
       allow delete: if false;
     }
     match /roles/{id} {
-      allow get: if signed() && (id == request.auth.token.roleId || live() && (resource == null || scoped(resource.data)));
-      allow list: if live() && scoped(resource.data);
-      // Authority changes are server-owned during this staged rollout.
+      allow get: if signed() && (id == request.auth.token.roleId || live() && (resource == null || scopedWith(resource.data, isDev())));
+      allow list: if signed() && live() && scopedWith(resource.data, isDev());
       allow write: if false;
     }
     match /sellers/{id} {
-      allow get: if signed() && (id == request.auth.token.sellerId || live() && (resource == null || scoped(resource.data))) && (resource == null || !('password' in resource.data));
-      allow list: if live() && scoped(resource.data);
+      // Firestore evaluates `allow list` symbolically against query constraints,
+      // not per-document field absence. Password fields must be absent from `sellers`
+      // (enforced by server-only writes below and verified on `allow get`).
+      allow get: if signed() && (resource == null || !('password' in resource.data)) && (id == request.auth.token.sellerId || live() && (resource == null || scopedWith(resource.data, isDev())));
+      allow list: if signed() && live() && scopedWith(resource.data, isDev());
       allow write: if false;
     }
     match /platformDevelopers/{id} {
-      allow get: if signed() && (id == request.auth.token.sellerId || live() && owner() || resource == null);
-      allow list: if live() && owner();
+      allow get: if signed() && (id == request.auth.token.sellerId || live() && owner());
+      allow list: if signed() && live() && owner();
       allow write: if false;
     }
     match /categories/{id} {
-      allow get: if live() && (resource == null || scoped(resource.data));
-      allow list: if live() && scoped(resource.data);
-      allow create: if live() && hasAny(['inventory','settings']) && validScope(request.resource.data) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200;
-      allow update: if live() && hasAny(['inventory','settings']) && scoped(resource.data) && validScope(request.resource.data) && sameOwner(resource.data,request.resource.data) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200;
-      allow delete: if live() && hasAny(['inventory','settings']) && scoped(resource.data);
+      allow get: if signed() && live() && (resource == null || scopedWith(resource.data, isDev()));
+      allow list: if signed() && live() && scopedWith(resource.data, isDev());
+      allow create: if signed() && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200 && canCreateCategory();
+      allow update: if signed() && sameOwner(resource.data, request.resource.data) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200 && canUpdateCategory();
+      allow delete: if signed() && canDeleteCategory();
     }
     match /businessSummaryCompanies/{companyId}/stores/{storeId}/{detail=**} {
-      allow read: if live() && (developer() || companyId == request.auth.token.companyId && storeCompany(storeId) == companyId && (administrator() || storeId == request.auth.token.storeId)) && hasAny(['dashboard','ceo_center']);
+      allow read: if signed() && canReadProjection(companyId, storeId, ['dashboard', 'ceo_center']);
       allow write: if false;
     }
     match /financialLedgerCompanies/{companyId}/stores/{storeId}/{detail=**} {
-      allow read: if live() && (developer() || companyId == request.auth.token.companyId && storeCompany(storeId) == companyId && (administrator() || storeId == request.auth.token.storeId)) && hasAny(['financial_reconciliation','accounting']);
+      allow read: if signed() && canReadProjection(companyId, storeId, ['financial_reconciliation', 'accounting']);
       allow write: if false;
     }
     match /{name}/{id} {
-      allow get: if operational(name) && live() && moduleAccess(name) && (resource == null || storeVisible(resource.data,name));
-      allow list: if operational(name) && live() && moduleAccess(name) && storeVisible(resource.data,name);
-      allow create: if operational(name) && live() && moduleAccess(name) && validOperational(name,id,request.resource.data) && warehouseInventoryCreate(name,request.resource.data) && storeVisible(request.resource.data,name)
-        && newVerificationAllowed(name, request.resource.data);
-      allow update: if operational(name) && live() && moduleAccess(name) && storeVisible(resource.data,name) && validOperational(name,id,request.resource.data) && sameOwner(resource.data,request.resource.data) && warehouseInventoryUpdate(name,resource.data,request.resource.data)
-        && verificationUpdateAllowed(name, resource.data, request.resource.data);
-      allow delete: if operational(name) && live() && moduleAccess(name) && storeVisible(resource.data,name)
-        && (name != 'inventory' || resource.data.get('warehouseUnits', 0) == 0)
-        && (name != 'financialRecords' || !('relatedRecordId' in resource.data) || !existsAfter(/databases/$(database)/documents/financialRecords/$(resource.data.relatedRecordId)));
+      allow get: if operational(name) && signed() && canReadOperational(name, true);
+      allow list: if operational(name) && signed() && canReadOperational(name, false);
+      allow create: if operational(name) && signed() && warehouseInventoryCreate(name, request.resource.data) && (name != 'loginHistory' || request.resource.data.sellerId == request.auth.token.sellerId) && canCreateOperational(name);
+      allow update: if operational(name) && signed() && !(name in ['loginHistory', 'productHistory']) && sameOwner(resource.data, request.resource.data) && warehouseInventoryUpdate(name, resource.data, request.resource.data) && canUpdateOperational(name);
+      allow delete: if operational(name) && signed() && name != 'loginHistory' && (name != 'inventory' || resource.data.get('warehouseUnits', 0) == 0) && canDeleteOperational(name);
     }
     match /{document=**} { allow read, write: if false; }
   }

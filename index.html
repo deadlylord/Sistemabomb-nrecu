@@ -40,26 +40,6 @@
     })();
   </script>
   <link rel="stylesheet" href="/.generated/tailwind.css" />
-
-<script type="importmap">
-{
-  "imports": {
-    "react/": "https://esm.sh/react@^19.1.1/",
-    "react": "https://esm.sh/react@^19.1.1",
-    "react-dom/": "https://esm.sh/react-dom@^19.1.1/",
-    "@google/genai": "https://esm.sh/@google/genai@^1.15.0",
-    "firebase/app": "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js",
-    "firebase/firestore": "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js",
-    "firebase/auth": "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js",
-    "firebase/storage": "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js",
-    "firebase/": "https://aistudiocdn.com/firebase@^12.2.1/",
-    "path": "https://aistudiocdn.com/path@^0.12.7",
-    "vite": "https://aistudiocdn.com/vite@^7.1.9",
-    "@vitejs/plugin-react": "https://aistudiocdn.com/@vitejs/plugin-react@^5.0.4",
-    "url": "https://aistudiocdn.com/url@^0.11.4"
-  }
-}
-</script>
 </head>
 <body class="bg-slate-100 text-gray-900 dark:bg-slate-950 dark:text-text-light font-sans transition-colors duration-300">
   <div id="startup-status" role="status" style="padding:32px;text-align:center">Abriendo Vestika…</div>
@@ -69,7 +49,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       const registerServiceWorker = () => {
-        const swUrl = new URL('/sw.js?v=1.1.170', window.location.origin);
+        const swUrl = new URL('/sw.js', window.location.origin);
         navigator.serviceWorker.register(swUrl, { updateViaCache: 'none' }).then(registration => {
           console.log('ServiceWorker registration successful with scope: ', registration.scope);
         }, err => {
