@@ -491,11 +491,7 @@ const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
   }
 
   const filteredExpensesList = useMemo(() => {
-    if (activeTab === 'templates') {
-        return expenses.filter(e => e.isRecurring === true);
-    }
-    
-    // Si no estamos en plantillas, mostramos lo de conciliación (Gastos del Mes)
+    // Mostramos lo de conciliación (Gastos del Mes)
     const reconciledList = financialRecords
         .filter(r => {
             const d = new Date(r.date);
@@ -511,11 +507,13 @@ const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
             excludeFromAccounting: !!r.excludeFromAccounting,
             // Guardamos campos extra para propósitos informativos o edición
             accountType: r.accountType,
+            account: r.accountType,
+            registeredBy: r.registeredBy,
             type: 'variable' as any 
         }));
 
     return reconciledList.sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [expenses, financialRecords, activeTab, selectedMonth, selectedYear]);
+  }, [financialRecords, selectedMonth, selectedYear]);
 
   const groupedExpenses = useMemo(() => {
     const list = filteredExpensesList.filter(e => !e.isRecurring);
@@ -598,7 +596,7 @@ const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
               <HistoryIcon className="w-4 h-4" />
               <span>Conciliación</span>
            </button>
-           <button onClick={() => setActiveTab('chat')} className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${activeTab === 'chat' ? 'bg-accent text-white shadow-lg' : 'bg-gray-100 dark:bg-gray-800 text-gray-500'}`}>
+           <button onClick={() => setActiveTab('ai')} className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${activeTab === 'ai' ? 'bg-accent text-white shadow-lg' : 'bg-gray-100 dark:bg-gray-800 text-gray-500'}`}>
               🤖 Asistente IA
            </button>
         </div>
@@ -779,7 +777,10 @@ const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
                                                   <span className="text-gray-500 dark:text-gray-400 font-medium uppercase tracking-tight truncate max-w-[200px]">{concept}</span>
                                                   <div className="flex items-center gap-2">
                                                     <button 
-                                                      onClick={() => handleDiscardConceptGroup(concept)}
+                                                      onClick={() => {
+                                                        const group = groupedExpenses.find(g => g.concept === concept.trim().toUpperCase());
+                                                        if (group) handleDiscardConceptGroup(group);
+                                                      }}
                                                       className="opacity-0 group-hover/item:opacity-100 text-[8px] font-black text-red-400 hover:text-red-600 uppercase transition-all"
                                                     >
                                                       [Ocultar]

@@ -17,7 +17,7 @@ export function isTenantAdministrator(role: Role | undefined): boolean {
   return role.userType === 'admin' || ['admin', 'administrator', 'administrador'].includes(role.name?.trim().toLowerCase()) ||
     role.permissions?.includes(View.ROLE_MANAGER) || role.permissions?.includes(View.CEO_CENTER) || false;
 }
-export function tenantOperationPermissions(user: Seller | null | undefined, roles: Role[], stores: Store[], allowedViews?: View[]): View[] {
+export function tenantOperationPermissions(user: Seller | null | undefined, roles: Role[], stores: Store[], allowedViews?: readonly (View | string)[]): View[] {
   const role = resolveTenantRole(user, roles, stores);
   const permissions = role?.permissions || [];
   return permissions.filter(view =>
@@ -26,7 +26,7 @@ export function tenantOperationPermissions(user: Seller | null | undefined, role
     && (!allowedViews?.length || allowedViews.includes(view) || (view === View.WAREHOUSE && allowedViews.includes(View.INVENTORY)))
   );
 }
-export function tenantPermissions(user: Seller | null | undefined, roles: Role[], stores: Store[], allowedViews?: View[]): View[] {
+export function tenantPermissions(user: Seller | null | undefined, roles: Role[], stores: Store[], allowedViews?: readonly (View | string)[]): View[] {
   const role = resolveTenantRole(user, roles, stores);
   if (!role) return [];
   return [...new Set([...tenantOperationPermissions(user, roles, stores, allowedViews), ...SHARED_RECORD_VIEWS, ...(isTenantAdministrator(role) ? [View.INVENTORY_TRANSFER] : [])])];

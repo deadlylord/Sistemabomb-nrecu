@@ -153,7 +153,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
 
   const [isEditingNames, setIsEditingNames] = useState(false);
   const [tempAccountNames, setTempAccountNames] = useState({ cash: '', qr: '', addi: '' });
-  const [tempInitialBalances, setTempInitialBalances] = useState({ cash: 0, qr: 0, addi: 0 });
+  const [tempInitialBalances, setTempInitialBalances] = useState<{ cash: number; qr: number; addi: number; sistecredito?: number }>({ cash: 0, qr: 0, addi: 0, sistecredito: 0 });
 
   // Historial y restauración de auditoría para el libro mayor
   const [rawHistoryLogs, setHistoryLogs] = useState<any[]>([]);

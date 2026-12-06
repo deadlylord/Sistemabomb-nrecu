@@ -73,7 +73,7 @@ const Header: React.FC<HeaderProps> = ({
 
   useEffect(() => {
     document.documentElement.style.setProperty('--vestika-sidebar-width', isDesktopSidebarCollapsed ? '5rem' : '15rem');
-    return () => document.documentElement.style.removeProperty('--vestika-sidebar-width');
+    return () => { document.documentElement.style.removeProperty('--vestika-sidebar-width'); };
   }, [isDesktopSidebarCollapsed]);
   const [previewGroupIndex, setPreviewGroupIndex] = useState<number>(-1);
 

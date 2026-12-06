@@ -1766,27 +1766,6 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     let newStatus: IncidentStatus;
     try {
         switch (incident.type) {
-          case IncidentType.DAMAGED:
-            if (incident.status !== IncidentStatus.DAÑADO_REPORTADO) return;
-            newStatus = IncidentStatus.EN_ARREGLO_CAMBIO;
-            if (!incident.productId) throw new Error('No se especificó un producto.');
-            const productToDamageRef = doc(db, 'inventory', incident.productId);
-            batch.update(productToDamageRef, { stock: increment(-1) });
-
-            const damageLogRef = doc(collection(db, 'productHistory'));
-            const damageLog: ProductHistoryLog = {
-                id: damageLogRef.id,
-                productId: incident.productId,
-                productName: incident.productName || 'Producto',
-                storeId: incident.storeId,
-                changedBy: currentUser.name,
-                timestamp: new Date().toISOString(),
-                changeType: ProductChangeType.DAMAGED,
-                stockDelta: -1,
-                details: `Prenda reportada como dañada. Stock rebajado: -1.`
-            };
-            batch.set(damageLogRef, damageLog);
-            break;
           case IncidentType.CASH_ADJUSTMENT:
             if (incident.status !== IncidentStatus.PENDIENTE_APROBACION) return;
             newStatus = IncidentStatus.REGISTRADO;

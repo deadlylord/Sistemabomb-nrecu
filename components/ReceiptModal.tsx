@@ -260,7 +260,7 @@ const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, store, company, onClo
                     <span>WhatsApp</span>
                 </button>
                 <button
-                    onClick={handlePrint}
+                    onClick={() => handlePrint(false)}
                     className="flex-1 flex items-center justify-center space-x-1.5 px-3 py-2 bg-accent text-white text-xs font-bold rounded-xl hover:bg-accent-hover transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer"
                 >
                     <PrintIcon />

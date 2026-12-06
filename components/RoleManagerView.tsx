@@ -13,7 +13,7 @@ interface RoleManagerViewProps {
 }
 
 const RoleManagerView: React.FC<RoleManagerViewProps> = ({ roles: providedRoles, onAddRole, onUpdateRole }) => {
-  const roles = providedRoles.filter(role => !isPlatformRole(role)).map(role => ({ ...role, permissions: role.permissions.filter(view => view !== View.DEVELOPER_CENTER) }));
+  const roles: Role[] = providedRoles.filter(role => !isPlatformRole(role)).map(role => ({ ...role, permissions: role.permissions.filter(view => view !== View.DEVELOPER_CENTER) }));
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(roles[0]?.id || null);
   const [newRoleName, setNewRoleName] = useState('');
   const [newRoleUserType, setNewRoleUserType] = useState<UserLicenseType>('seller');
