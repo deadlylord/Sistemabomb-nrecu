@@ -21,7 +21,8 @@ test('original dashboard loads monthly sales, retains old layaway payments, and 
  const restore=browserGlobals();const m=await developerSession({summaries:true,verified:true,monthlySales:true});let r;
  try{
  const company={id:'a'},store={id:'one',companyId:'a',name:'One',accentColorsUpdated:true},role={id:'r',companyId:'a',name:'Administrador',userType:'admin',permissions:Object.values(m.View).filter(v=>v!==m.View.DEVELOPER_CENTER)},user={id:'u',companyId:'a',storeId:'one',roleId:'r',name:'User'};
- const date=new Date(),prefix=date.toISOString().slice(0,7),current={id:'current',companyId:'a',storeId:'one',createdAt:prefix+'-15T12:00:00.000Z'};
+ const bogotaMonth=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'}).format(d).slice(0,7);
+ const date=new Date(),prefix=bogotaMonth(date),current={id:'current',companyId:'a',storeId:'one',createdAt:prefix+'-15T12:00:00.000Z'};
  for(const [name,rows] of Object.entries({companies:[company],stores:[store],roles:[role],sellers:[user],inventory:[],sales:[current,{...current,id:'old',createdAt:'2020-01-15T12:00:00.000Z'}],layaways:[{id:'old-layaway',companyId:'a',storeId:'one',createdAt:'2020-01-01',payments:[{date:date.toISOString(),amount:1000,method:'QR'}]}]}))m.records.set(name,rows);
  await act(async()=>{r=create(React.createElement(m.App,{initialSession:{user,role,company,store}}))});const screen=()=>r.root.findByProps({screen:'DashboardView'});
  assert.equal(r.root.findAllByProps({screen:'BusinessOverview'}).length,0);assert.deepEqual(screen().props.sales.map(s=>s.id),['current']);assert.equal(screen().props.layaways[0].id,'old-layaway');
@@ -36,7 +37,8 @@ test('month-scoped dashboard includes current payments on older ordinary sales a
  const restore=browserGlobals();const m=await developerSession({summaries:true,verified:true,monthlySales:true});let r;
  try{
  const company={id:'a'},store={id:'one',companyId:'a',name:'One',accentColorsUpdated:true},role={id:'r',companyId:'a',name:'Administrador',userType:'admin',permissions:Object.values(m.View).filter(v=>v!==m.View.DEVELOPER_CENTER)},user={id:'u',companyId:'a',storeId:'one',roleId:'r',name:'User'};
- const date=new Date(),month=date.toISOString().slice(0,7),payment={date:date.toISOString(),amount:1234,method:'QR'};
+ const bogotaMonth=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota'}).format(d).slice(0,7);
+ const date=new Date(),month=bogotaMonth(date),payment={date:date.toISOString(),amount:1234,method:'QR'};
  const sale={id:'older-sale',companyId:'a',storeId:'one',createdAt:'2020-01-02',payments:[payment]};
  for(const [name,rows]of Object.entries({companies:[company],stores:[store,{...store,id:'two'}],roles:[role],sellers:[user],inventory:[],sales:[sale],layaways:[]}))m.records.set(name,rows);
  m.records.set('businessSummaryCompanies/a/stores/one/paymentSalesByMonth',[{id:month+'__older-sale',companyId:'a',storeId:'one',month,saleId:sale.id}]);

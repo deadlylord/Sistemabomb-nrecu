@@ -1,6 +1,30 @@
 # Vestika POS — Estado operativo y decisiones
 
-**Actualizado:** 2026-11-21. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
+**Actualizado:** 2026-12-06. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
+
+## Fase 0 — Línea base funcional, QA y rendimiento en staging (rama `chore/fase-0-baseline-qa` sobre `staging` `1.1.227`)
+
+- **Revisión `main` vs `staging`:** verificado con `git merge-base`: `origin/staging` (`437295d`, `1.1.227`) ya contiene el 100% de `origin/main` (`c24e933`, `1.1.226`) más el commit exclusivo `437295d` (`feat(purchases): guardar borrador automático del lote en preparación (1.1.227)`). No se modificó `main` ni producción; todo el trabajo parte de `staging` preservando `1.1.227` intacto.
+- **Línea base medida ANTES de corregir (sobre `staging` `437295d`):**
+  - `npm run lint` (`tsc --noEmit`): fallaba (`exit=2`, `17.8 s`, 3 errores crónicos en `AppErrorBoundary.tsx`; al agregar `@types/react` emergieron 54 errores de contrato previamente ocultos).
+  - `npm run build:styles`: `exit=0`, `10.6 s`, `.generated/tailwind.css` = `148 KB`.
+  - `npx vite build`: `exit=0`, `20.6 s`, `dist/` = `12 MB` (chunks principales: `firebase` `462.6 KB`, `TagScanningView` `383.3 KB`, `BarChart` `349.3 KB`, `App` `332.7 KB`, `index` `267.1 KB` + `199.8 KB`, `index.esm` `195.1 KB`, `FinancialReconciliationView` `155.4 KB`, `PosView` `111.2 KB`).
+  - `TZ=America/Bogota npm run test:performance` (100 archivos): fallaba (`exit=1`, `69.8 s`, 2 fallos: `dashboardRestoration.test.mjs` por import de `../firebase` sin stub tras `1.1.225` y `sharedRecordAccess.test.mjs` por `react-dom` no externalizado y selector antiguo de `LayawayCard`).
+  - `npm run test:staging:rules` (emulador Firestore): `exit=0`, `15/15` aprobados (`83.3 s` con descarga inicial de emulador, `29.9 s` tests).
+- **Correcciones aplicadas en Fase 0 (bloques incrementales reversibles):**
+  1. **Typecheck verde (`0` errores):** instalados `@types/react@^19.1.0` y `@types/react-dom@^19.1.0` en `devDependencies`; completados campos opcionales ya usados en `types.ts` (`Store`, `PayrollRecord`, `Expense`) y `services/tenantIdentity.ts`; corregidos 3 bugs reales destapados por TS (`ReceiptModal.tsx` botón Imprimir pasaba `MouseEvent` como `autoSendWhatsAppAfter`, `SmartAccountantView.tsx` pestaña `'chat'`→`'ai'` y `handleDiscardConceptGroup(concept)`→grupo real) más limpieza de `Header.tsx`, `PosView.tsx`, `DashboardView.tsx`, `DetailedInventoryVerificationModal.tsx`, `FinancialReconciliationView.tsx`, `RoleManagerView.tsx` y rama muerta `DAMAGED` en `App.tsx`.
+  2. **Suite Node 100% verde:** reparados `tests/sharedRecordAccess.test.mjs` (`external: ['react', 'react-dom']`, timers en `window` y botón `Ver detalle`), `tests/dashboardRestoration.test.mjs` (stub de `../firebase` y `measuredFirestore`) y `tests/monthlyDashboardSales.test.mjs` (mes en `America/Bogota` en lugar de UTC).
+  3. **Cobertura staging y línea base:** añadido script `npm run test:staging:emulator` ejecutando las 8 suites Firestore sin dependencia `.local` (`55/55` tests aprobados contra `firebase.staging.emulator.json`), más `tests/environmentAndVersionBaseline.test.mjs` (guard staging/producción en `firebaseConfig.ts` y paridad de versión entre `package.json`, `appVersion.ts`, `constants.ts` y `sw.js`).
+- **Pendientes y riesgos conocidos para Fases 1–4:** `tests/firestore/productionBusiness.test.mjs` y `productionIdentity.test.mjs` siguen dependiendo de archivos `.local` no versionados; aviso de emulador en `firestore.staging.rules` (`maximum of 1000 expressions` en L171/L233/L239) a revisar en Fase 1; hallazgos de seguridad, costos Firebase, lógica comercial y rendimiento POS quedan programados en Fases 1–4.
+
+## Versiones 1.1.220 – 1.1.227 (resumen sincronizado desde `constants.ts` y `staging`)
+
+- **1.1.227 (exclusivo `staging`, `437295d`):** guardado automático local del borrador de lote en `PurchasesView` (`services/purchaseBatchDraft.ts`) con confirmación antes de cerrar pestaña.
+- **1.1.226 (`c24e933`, `main`):** `Total Lote` sumado entre todas las tiendas en Compras.
+- **1.1.225 (`941628e`):** desglose bajo demanda del Valor del inventario por categoría y Hombre/Mujer en Dashboard (`services/inventoryBreakdown.ts`).
+- **1.1.224 (`14d9841`):** notas de colores/tallas en Bodega visibles desde POS y Compras.
+- **1.1.223 (`e4bd2b1`):** pestaña `Inventario → Bodega` (`View.WAREHOUSE`) exclusiva para administradores.
+- **1.1.220 – 1.1.222 (`f482ec5`..`4c62b47`):** vista propia `View.WAREHOUSE`, permiso Bodega en roles/módulos, botón `Enviar a Bodega` en Panel de Control POS e indicador persistente en Historial de Compras.
 
 ## Centro de Bodega en Inventario y envío masivo desde Compras — 1.1.219
 

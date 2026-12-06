@@ -11,7 +11,8 @@
     "test:performance": "node --experimental-strip-types --test tests/*.test.mjs",
     "build:styles": "npm exec --yes --package=tailwindcss@3.4.17 -- tailwindcss --config tailwind.config.cjs --input styles/tailwind.css --output .generated/tailwind.css --minify",
     "test:firestore:rules": "npx --yes firebase-tools@15.34.0 emulators:exec --config firebase.emulator.json --only firestore --project demo-vestika-rules \"node --test tests/firestore/*.test.mjs\"",
-    "test:staging:rules": "npx --yes firebase-tools@15.34.0 emulators:exec --config firebase.staging.emulator.json --only firestore --project demo-vestika-identity \"node --test tests/firestore/stagingIdentity.test.mjs tests/firestore/businessSummary.test.mjs\""
+    "test:staging:rules": "npx --yes firebase-tools@15.34.0 emulators:exec --config firebase.staging.emulator.json --only firestore --project demo-vestika-identity \"node --test tests/firestore/stagingIdentity.test.mjs tests/firestore/businessSummary.test.mjs\"",
+    "test:staging:emulator": "npx --yes firebase-tools@15.34.0 emulators:exec --config firebase.staging.emulator.json --only firestore --project demo-vestika-identity \"node --test tests/firestore/stagingIdentity.test.mjs tests/firestore/businessSummary.test.mjs tests/firestore/warehouse.test.mjs tests/firestore/serverTransferApproval.test.mjs tests/firestore/inventoryVerificationCutoff.test.mjs tests/firestore/dashboardActivity.test.mjs tests/firestore/financialSecurity.test.mjs tests/firestore/onlineLedger.test.mjs\""
   },
   "dependencies": {
     "@google/genai": "^1.15.0",
@@ -27,6 +28,8 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.1",
     "@types/node": "^22.14.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.0.0",
     "react-test-renderer": "19.2.4",
     "typescript": "~5.8.2",

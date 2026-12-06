@@ -297,7 +297,7 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
     };
   }, [startDate, endDate]);
 
-  const dashboardProductIdsKey = JSON.stringify([...new Set([...sales, ...layaways].filter(t => isWithinRange(t.createdAt)).flatMap(t => (Array.isArray(t.items) ? t.items : Object.values(t.items || {})).filter(Boolean).map(item => item.id)).filter(Boolean))].sort());
+  const dashboardProductIdsKey = JSON.stringify([...new Set([...sales, ...layaways].filter(t => isWithinRange(t.createdAt)).flatMap(t => (Array.isArray(t.items) ? t.items : Object.values(t.items || {}) as CartItem[]).filter(Boolean).map(item => item.id)).filter(Boolean))].sort());
   const needsEditInventory = !!editingSale || !!editingLayaway;
   useEffect(() => { props.onInventoryRequest?.({ productIds: JSON.parse(dashboardProductIdsKey), full: needsEditInventory }); }, [dashboardProductIdsKey, needsEditInventory, props.onInventoryRequest]);
   const inventoryReportsPending = !!props.activityLoading || !!props.inventoryStatus && (props.inventoryStatus.loading || !!props.inventoryStatus.error);

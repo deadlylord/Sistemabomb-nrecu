@@ -262,9 +262,13 @@ export interface Store {
   hideDetailedVerificationForSellers?: boolean;
   inventoryVerificationCutoffMinutes?: number | null;
   detailedVerificationEnabledDate?: string; // ISO date string (YYYY-MM-DD)
+  isDisabled?: boolean;
+  status?: string;
   initialBalances?: {
     cash: number;
     qr: number;
+    addi?: number;
+    sistecredito?: number;
   };
   crossStoreInitialBalances?: {
     [otherStoreId: string]: {
@@ -275,6 +279,12 @@ export interface Store {
   accountNames?: {
     cash: string;
     qr: string;
+    addi?: string;
+  };
+  accountLabels?: {
+    cash?: string;
+    qr?: string;
+    bank?: string;
   };
   paymentCommissions?: { [key in PaymentMethod]?: number };
   paymentSurcharges?: { [key in PaymentMethod]?: number };
@@ -616,7 +626,7 @@ export interface PayrollRecord {
     commissionableUnits: number;
     commissionEarned: number;
   }[];
-  loginAccesses?: { date: string; times: string[]; startTime?: string; endTime?: string; }[];
+  loginAccesses?: { date: string; times: string[]; startTime?: string; endTime?: string; workRatio?: number; hoursWorked?: number; }[];
   paidAt: string; // ISO string
   paidBy: string; // Name of user who registered the payment
   storeId: string;
@@ -710,6 +720,8 @@ export interface Expense {
   storeId: string;
   registeredBy: string;
   isRecurring?: boolean;
+  excludeFromAccounting?: boolean;
+  account?: string;
 }
 
 export interface GiftVoucher {

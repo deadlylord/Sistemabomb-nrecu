@@ -245,16 +245,16 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
     }
   };
 
-  const totalPhysical = useMemo(() => {
+  const totalPhysical = useMemo<number>(() => {
       if (auditModeEntry) {
-          return Object.values((auditModeEntry as any).counts).reduce((sum: number, val: any) => sum + (val.physical || 0), 0);
+          return Object.values((auditModeEntry as any).counts || {}).reduce<number>((sum, val: any) => sum + (Number(val?.physical) || 0), 0);
       }
       return products.reduce((sum, p) => sum + (parseInt(localCounts[p.id] || '0', 10)), 0);
   }, [products, localCounts, auditModeEntry]);
 
-  const totalSystem = useMemo(() => {
+  const totalSystem = useMemo<number>(() => {
       if (auditModeEntry) {
-          return Object.values((auditModeEntry as any).counts).reduce((sum: number, val: any) => sum + (val.system || 0), 0);
+          return Object.values((auditModeEntry as any).counts || {}).reduce<number>((sum, val: any) => sum + (Number(val?.system) || 0), 0);
       }
       return products.reduce((sum, p) => sum + p.stock, 0);
   }, [products, auditModeEntry]);
