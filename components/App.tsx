@@ -696,17 +696,23 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
 
   // The verification dialog also needs inventory when opened outside a catalog view.
-  // Read the selected store afresh and ignore responses after a store/company change.
+  // Reuse the already-subscribed store inventory when available to avoid duplicate full-store reads.
   useEffect(() => {
     if (!isVerificationModalOpen || storeVerificationClosed) return;
     let active = true;
     setVerificationInventoryError(null);
-    setIsVerificationInventoryLoading(true);
     if (!canLoadStore || !currentStoreId) {
       setVerificationInventoryError('Selecciona una sede con acceso antes de verificar inventario.');
       setIsVerificationInventoryLoading(false);
       return;
     }
+    const cachedStoreInventory = inventoryByStoreRef.current.get(currentStoreId);
+    if (cachedStoreInventory) {
+      setInventory(cachedStoreInventory);
+      setIsVerificationInventoryLoading(false);
+      return;
+    }
+    setIsVerificationInventoryLoading(true);
     getDocs(query(collection(db, 'inventory'), where('storeId', '==', currentStoreId)))
       .then(snapshot => {
         if (!active) return;
@@ -791,7 +797,10 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
             break;
         case View.ACCOUNTING:
             attachStore('expenses', setExpenses);
-            attachStore('expenseCategories', setExpenseCategories);
+            unsubscribers.push(subscribeStoreRows('expenseCategories', currentStoreId, dataScope, rows => {
+              setExpenseCategories(rows as ExpenseCategory[]);
+              setExpenseCategoriesLoadedKey(`${dataScope}:${currentStoreId}`);
+            }));
             attachStore('payrollHistory', setPayrollHistory);
             attachStore('financialRecords', setFinancialRecords);
             attachStore('loans', setLoans);
@@ -838,6 +847,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     }
   }, [currentUser, dashboardIncidents, dashboardLayaways, activityLoading, hasShownBriefing, isAdmin, dataContextReady, currentView]);
 
+  const [expenseCategoriesLoadedKey, setExpenseCategoriesLoadedKey] = useState<string | null>(null);
+  const expenseCategoriesSeededKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!isAppReady || stores.length === 0) return;
     const runColorMigration = async () => {
@@ -846,10 +858,16 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       visibleStores.forEach(store => {
           if (operationalCompanyId === DEFAULT_COMPANY_ID && !store.accentColorsUpdated) {
               const ref = doc(db, 'stores', store.id);
-              if (store.name === 'Centro Comercial') batch.update(ref, { accentColor: '#00aaff', accentColorHover: '#0095e6', accentColorsUpdated: true });
-              else if (store.name === 'Metro') batch.update(ref, { accentColor: '#9d00ff', accentColorHover: '#8c00e6', accentColorsUpdated: true });
-              else if (store.name === 'Divino') batch.update(ref, { accentColor: '#ff007f', accentColorHover: '#e60073', accentColorsUpdated: true });
-              needsUpdate = true;
+              if (store.name === 'Centro Comercial') {
+                batch.update(ref, { accentColor: '#00aaff', accentColorHover: '#0095e6', accentColorsUpdated: true });
+                needsUpdate = true;
+              } else if (store.name === 'Metro') {
+                batch.update(ref, { accentColor: '#9d00ff', accentColorHover: '#8c00e6', accentColorsUpdated: true });
+                needsUpdate = true;
+              } else if (store.name === 'Divino') {
+                batch.update(ref, { accentColor: '#ff007f', accentColorHover: '#e60073', accentColorsUpdated: true });
+                needsUpdate = true;
+              }
           }
       });
       if (needsUpdate) {
@@ -860,7 +878,16 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   }, [isAppReady, stores]);
 
   useEffect(() => {
-    if (currentView === View.ACCOUNTING && canLoadStore && expenseCategories.length === 0 && currentStoreId) {
+    const storeScopeKey = `${dataScope}:${currentStoreId || ''}`;
+    if (
+      currentView === View.ACCOUNTING &&
+      canLoadStore &&
+      currentStoreId &&
+      expenseCategories.length === 0 &&
+      expenseCategoriesLoadedKey === storeScopeKey &&
+      !expenseCategoriesSeededKeysRef.current.has(storeScopeKey)
+    ) {
+        expenseCategoriesSeededKeysRef.current.add(storeScopeKey);
         const startedContext = operationContextRef.current;
         const checkAndInitCategories = async () => {
             const q = query(collection(db, 'expenseCategories'), where('storeId', '==', currentStoreId));
@@ -876,9 +903,11 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
                 await batch.commit();
             }
         };
-        checkAndInitCategories();
+        checkAndInitCategories().catch(() => {
+          expenseCategoriesSeededKeysRef.current.delete(storeScopeKey);
+        });
     }
-  }, [currentView, expenseCategories.length, currentStoreId, canLoadStore, dataScope]);
+  }, [currentView, expenseCategories.length, expenseCategoriesLoadedKey, currentStoreId, canLoadStore, dataScope]);
 
   useEffect(() => {
     if (theme === 'dark') document.documentElement.classList.add('dark');
@@ -2883,21 +2912,21 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
     const batch = writeBatch(db);
     const savedPurchases: Purchase[] = [];
+    const existingByStore = new Map<string, typeof companyGlobalDocs[number]>();
+    for (const docSnap of companyGlobalDocs) {
+      const sId = (docSnap.data() as Product).storeId;
+      if (sId && !existingByStore.has(sId)) existingByStore.set(sId, docSnap);
+    }
 
     try {
         for (const [storeId, entry] of Object.entries(storeEntries)) {
-            const q = query(collection(db, 'inventory'), 
-                           where('name', '==', inputName), 
-                           where('storeId', '==', storeId), 
-                           limit(1));
-            const snapshot = await getDocs(q);
+            const docSnap = existingByStore.get(storeId);
             
             let productRef;
             let currentStock = 0;
             let productId;
 
-            if (!snapshot.empty) {
-                const docSnap = snapshot.docs[0];
+            if (docSnap) {
                 productRef = docSnap.ref;
                 const existingData = docSnap.data();
                 currentStock = existingData.stock || 0;

@@ -45,7 +45,7 @@ export async function manageProductionPlatform(db,auth,input){
    const stores=await tx.get(db.collection('stores').where('companyId','==',input.companyId));
    if(Number.isFinite(company.maxStores)&&stores.size>=company.maxStores)throw new IdentityError('resource-exhausted','La empresa alcanzó el límite de sedes.');
    tx.set(storeRef,{...cleanStore(input.store,input.companyId),id:storeRef.id});
-   tx.set(db.doc(businessRoot(input.companyId,storeRef.id)),{...emptyBusinessRoot(input.companyId,storeRef.id),ready:true,paymentIndexVersion:1,verifiedAt:new Date().toISOString()});
+   tx.set(db.doc(businessRoot(input.companyId,storeRef.id)),{...emptyBusinessRoot(input.companyId,storeRef.id),ready:true,paymentIndexVersion:1,dashboardActivityVersion:1,dashboardActivityMonths:{},verifiedAt:new Date().toISOString()});
    tx.update(db.doc('companies/'+input.companyId),{identityRevision:(company.identityRevision||0)+1});return{id:storeRef.id};
   }
   if(input.action==='createDeveloper'&&!actor.owner)fail();
@@ -65,7 +65,7 @@ export async function manageProductionPlatform(db,auth,input){
    seller=publicSeller(sellerRef.id,{name:admin.name.trim(),username:admin.username.trim(),storeId,roleId:assignedRole.id,companyId,isDisabled:false,authVersion:1,platformRole:input.action==='createDeveloper'?'developer':null});
    for(const alias of aliases(seller))if(await read('authLoginIndex',loginIndexId(alias)))throw new IdentityError('already-exists','Ese nombre o usuario ya identifica a otra persona.');
   }
-  if(companyRef){tx.set(companyRef,company);tx.set(storeRef,{...cleanStore({name:input.initialStoreName||'Sede Principal',contactInfo:company.phone},companyId),id:storeRef.id});tx.set(db.doc(businessRoot(companyId,storeId)),{...emptyBusinessRoot(companyId,storeId),ready:true,paymentIndexVersion:1,verifiedAt:new Date().toISOString()});}
+  if(companyRef){tx.set(companyRef,company);tx.set(storeRef,{...cleanStore({name:input.initialStoreName||'Sede Principal',contactInfo:company.phone},companyId),id:storeRef.id});tx.set(db.doc(businessRoot(companyId,storeId)),{...emptyBusinessRoot(companyId,storeId),ready:true,paymentIndexVersion:1,dashboardActivityVersion:1,dashboardActivityMonths:{},verifiedAt:new Date().toISOString()});}
   if(seller){
    const permissions=(template.permissions||[]).filter(v=>views.includes(v)&&(!company.allowedViews?.length||company.allowedViews.includes(v)));
    if(assignedRole===roleRef)tx.set(roleRef,{...template,id:roleRef.id,companyId,userType:'admin',permissions});tx.set(sellerRef,seller);tx.set(db.doc('authCredentials/'+seller.id),{passwordHash:encoded,disabled:false});
