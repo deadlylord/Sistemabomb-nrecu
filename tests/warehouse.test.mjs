@@ -5,7 +5,7 @@ import { identityUid } from '../functions/src/stagingUsers.mjs';
 function fixture() {
  const rows=new Map(Object.entries({
  'sellers/u':{name:'Vendedora',companyId:'co',storeId:'st',roleId:'seller',authVersion:1},
- 'roles/seller':{companyId:'co',userType:'seller',permissions:['pos']},
+ 'roles/seller':{companyId:'co',userType:'seller',permissions:['pos','warehouse']},
  'companies/co':{status:'active'}, 'stores/st':{companyId:'co'}, 'stores/other':{companyId:'co'},
  'inventory/p':{companyId:'co',storeId:'st',name:'Blusa',stock:10,categoryId:'cat',supplier:'Marca'}
  }));
@@ -128,4 +128,28 @@ test('warehouseNote persists on product during moves and clears automatically wh
   assert.equal(f.rows.get('inventory/p').warehouseUnits, 0);
   assert.equal(f.rows.get('inventory/p').warehouseNote, '');
   assert.equal(f.rows.get(f.root + '/products/p').warehouseNote, '');
+});
+test('warehouse permission is enforced on backend for sellers while preserving admins and legacy company allowedViews', async () => {
+  const f = fixture();
+  f.rows.get('roles/seller').permissions = ['pos', 'inventory'];
+  await assert.rejects(f.call(f.input('no_wh_move', 1)), /permiso de Bodega/);
+  await assert.rejects(f.call({ action: 'summary' }), /permiso de Bodega/);
+  await assert.rejects(f.call({ action: 'products', categoryId: 'cat' }), /permiso de Bodega/);
+
+  // Administrator retains full warehouse access even without explicit 'warehouse' view on legacy role.
+  f.rows.get('roles/seller').userType = 'admin';
+  await f.call(f.input('admin_move', 2));
+  assert.equal(f.rows.get('inventory/p').warehouseUnits, 2);
+
+  // Company without 'warehouse' or 'inventory' in allowedViews blocks both admin and seller.
+  f.rows.get('companies/co').allowedViews = ['pos'];
+  await assert.rejects(f.call(f.input('blocked_co_admin', 1)), /acceso/);
+  f.rows.get('roles/seller').userType = 'seller';
+  f.rows.get('roles/seller').permissions = ['pos', 'warehouse'];
+  await assert.rejects(f.call(f.input('blocked_co_seller', 1)), /permiso de Bodega/);
+
+  // Legacy company allowedViews containing 'inventory' still unlocks 'warehouse' for authorized sellers.
+  f.rows.get('companies/co').allowedViews = ['pos', 'inventory'];
+  await f.call(f.input('legacy_co_seller', 1));
+  assert.equal(f.rows.get('inventory/p').warehouseUnits, 3);
 });
