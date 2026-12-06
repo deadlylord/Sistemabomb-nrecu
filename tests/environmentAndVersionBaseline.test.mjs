@@ -20,6 +20,15 @@ test('firebaseConfig enforces strict staging vs production isolation', () => {
   assert.equal(staging.appEnv, 'staging');
   assert.equal(staging.firebaseConfig.projectId, 'vestika-staging');
 
+  // Omitting VITE_APP_ENV defaults to staging and never inherits production config.
+  assert.throws(
+    () => resolveFirebaseConfig({}),
+    /incomplete for staging/i,
+  );
+  const implicitStaging = resolveFirebaseConfig({ ...stagingBaseEnv, VITE_APP_ENV: undefined });
+  assert.equal(implicitStaging.appEnv, 'staging');
+  assert.equal(implicitStaging.firebaseConfig.projectId, 'vestika-staging');
+
   // Staging must never inherit production defaults when vars are missing.
   assert.throws(
     () => resolveFirebaseConfig({ VITE_APP_ENV: 'staging' }),
@@ -31,6 +40,12 @@ test('firebaseConfig enforces strict staging vs production isolation', () => {
     () => resolveFirebaseConfig({ ...stagingBaseEnv, VITE_FIREBASE_PROJECT_ID: 'factura2-6e811' }),
     /cannot use production Firebase/i,
   );
+
+  // Production happy path resolves factura2-6e811 without emulators.
+  const production = resolveFirebaseConfig({ VITE_APP_ENV: 'production', VITE_USE_FIREBASE_EMULATORS: 'false' });
+  assert.equal(production.appEnv, 'production');
+  assert.equal(production.useEmulators, false);
+  assert.equal(production.firebaseConfig.projectId, 'factura2-6e811');
 
   // Production must reject emulators and non-production projectId.
   assert.throws(
@@ -50,14 +65,16 @@ test('version parity holds across package.json, appVersion.ts, constants.ts and 
 
   assert.equal(APP_VERSION, pkg.version, 'services/appVersion.ts must match package.json version');
 
-  const currentMatch = constantsSource.match(/\{\s*version:\s*'([^']+)'[^}]*isCurrent:\s*true/);
-  assert.ok(currentMatch, 'constants.ts must declare an APP_VERSIONS entry with isCurrent: true');
-  assert.equal(currentMatch[1], pkg.version, 'constants.ts isCurrent entry must match package.json version');
+  const currentMatches = [...constantsSource.matchAll(/\{\s*version:\s*'([^']+)'[^}]*isCurrent:\s*true/g)];
+  assert.equal(currentMatches.length, 1, 'constants.ts must declare exactly one APP_VERSIONS entry with isCurrent: true');
+  assert.equal(currentMatches[0][1], pkg.version, 'constants.ts isCurrent entry must match package.json version');
 
   const cacheMatch = swSource.match(/const\s+CACHE_NAME\s*=\s*'([^']+)'/);
   assert.ok(cacheMatch, 'public/sw.js must declare CACHE_NAME');
-  assert.ok(
-    cacheMatch[1].includes(`v${pkg.version}`),
-    `public/sw.js CACHE_NAME (${cacheMatch[1]}) must include v${pkg.version}`,
+  const escapedVersion = pkg.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(
+    cacheMatch[1],
+    new RegExp(`v${escapedVersion}(?:-|$)`),
+    `public/sw.js CACHE_NAME (${cacheMatch[1]}) must match exact version v${pkg.version}`,
   );
 });
