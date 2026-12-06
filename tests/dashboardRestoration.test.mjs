@@ -21,7 +21,14 @@ test('original dashboard retains payment breakdown, editable history, price diff
       plugins: [{ name: 'dashboard-fixtures', setup(b) {
         b.onResolve({filter:/\.\/(SalesHistoryChart|CategorySalesChart|EditSaleModal|EditLayawayModal|DeleteConfirmationModal)$/},a=>({path:a.path.slice(2),namespace:'fixture'}));
         b.onResolve({filter:/services\/geminiService$/},()=>({path:'ai',namespace:'fixture'}));
-        b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:a.path==='ai' ? 'export const analyzeSalesData=async()=>"";' : `import React from 'react';export function ${a.path}(props){return React.createElement('fixture',{...props,screen:'${a.path}'});}export default ${a.path};`}));
+        b.onResolve({filter:/^\.\.\/firebase$/},()=>({path:'firebase',namespace:'fixture'}));
+        b.onResolve({filter:/services\/measuredFirestore$/},()=>({path:'measuredFirestore',namespace:'fixture'}));
+        b.onLoad({filter:/.*/,namespace:'fixture'},a=>{
+          if(a.path==='ai') return {contents:'export const analyzeSalesData=async()=>"";'};
+          if(a.path==='firebase') return {contents:'export const db={};'};
+          if(a.path==='measuredFirestore') return {contents:'export const collection=()=>({});export const query=()=>({});export const where=()=>({});export const getDocs=async()=>({docs:[]});'};
+          return {contents:`import React from 'react';export function ${a.path}(props){return React.createElement('fixture',{...props,screen:'${a.path}'});}export default ${a.path};`};
+        });
       }}]
     });
     const file=join(dir,'dashboard.mjs');await writeFile(file,result.outputFiles[0].text);
