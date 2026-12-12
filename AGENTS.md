@@ -1,5 +1,12 @@
 # Instrucciones para agentes — Vestika POS
 
+
+## Arranque rápido en Codex Cloud
+
+- En el primer turno, si existe `/workspace/.agent-core-tools/codex-home/AGENTS.md`, lee esa guía y ejecuta su protocolo de sesión una sola vez, con la raíz de este repositorio y la intención de la solicitud. Reutiliza el resultado en los siguientes turnos salvo cambio de proyecto o dominio.
+- Usa Engram por CLI si el MCP no está expuesto y carga solo las skills pertinentes. No repitas instalaciones ni diagnósticos completos por rutina.
+- Si la guía no existe o falla el arranque, continúa con estas reglas locales e informa brevemente la limitación; no instales componentes ni alteres la configuración administrada del host sin autorización. Mantén todas las restricciones de seguridad, alcance y validación de este proyecto.
+
 ## Identidad y fuente de verdad
 - Proyecto: **Vestika POS**, sistema React/TypeScript/Vite/Firebase multiempresa. No es el proyecto comercial de Bombón ni Street Legends; son posibles usuarios del POS.
 - Repositorio canónico: https://github.com/deadlylord/Sistemabomb-nrecu
