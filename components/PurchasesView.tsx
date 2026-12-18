@@ -135,7 +135,8 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
       .filter(p => {
         const nameNormalized = normalizeText(p.name);
         const skuNormalized = normalizeText(p.sku);
-        const matches = nameNormalized.includes(searchTermNormalized) || skuNormalized.includes(searchTermNormalized);
+        const supplierNormalized = normalizeText(p.supplier || '');
+        const matches = nameNormalized.includes(searchTermNormalized) || skuNormalized.includes(searchTermNormalized) || supplierNormalized.includes(searchTermNormalized);
         if (matches && !uniqueProductNames.has(nameNormalized)) {
           uniqueProductNames.add(nameNormalized);
           return true;

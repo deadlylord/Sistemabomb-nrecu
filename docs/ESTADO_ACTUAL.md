@@ -1,6 +1,11 @@
 # Vestika POS — Estado operativo y decisiones
 
-**Actualizado:** 2026-11-21. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
+**Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
+
+## Búsqueda por marca en Compras — 1.1.229 (hotfix main autorizado)
+
+- La búsqueda de productos del lote solo comparaba nombre y SKU; se añade el campo `supplier` (marca/proveedor) con la misma normalización. Se conservan origen de datos, selección de tiendas, deduplicación por nombre y máximo de 15 sugerencias, sin consultas ni escrituras adicionales.
+- Validación focalizada con el bloque real del buscador: versión previa falla dos casos de marca, parche 3/3 aprobados. Compilación/typecheck general y comprobación en sesión de producción pendientes (checkout completo bloqueado por la conexión Git del entorno). No se modifican reglas, índices, inventario ni datos históricos.
 
 ## Centro de Bodega en Inventario y envío masivo desde Compras — 1.1.219
 
