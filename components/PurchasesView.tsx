@@ -347,19 +347,21 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
       return totals;
   }, [batchItems, activeStoreIds]);
 
-  const { batchGrandTotal, batchTotalUnits } = useMemo(() => {
+  const { batchGrandTotal, batchTotalUnits, batchUnitsByStore } = useMemo(() => {
       let grandTotal = 0;
       let totalUnits = 0;
+      const unitsByStore: Record<string, number> = Object.fromEntries(activeStoreIds.map(sid => [sid, 0]));
       batchItems.forEach(item => {
           Object.entries(item.storeEntries).forEach(([sid, entry]) => {
               if (!activeStoreIds.includes(sid)) return;
               const q = parseInt((entry as any)?.quantity) || 0;
               const c = parseFloat((entry as any)?.cost) || 0;
               totalUnits += q;
+              unitsByStore[sid] += q;
               grandTotal += q * c;
           });
       });
-      return { batchGrandTotal: grandTotal, batchTotalUnits: totalUnits };
+      return { batchGrandTotal: grandTotal, batchTotalUnits: totalUnits, batchUnitsByStore: unitsByStore };
   }, [batchItems, activeStoreIds]);
 
   const handleProcessBatch = async () => {
@@ -977,6 +979,18 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                           ))}
                       </tbody>
                   </table>
+              </div>
+
+              <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
+                  <p className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 mb-3">Total de unidades por local</p>
+                  <div className="flex flex-wrap gap-3">
+                      {activeStoreIds.map(sid => (
+                          <div key={sid} className="flex-1 min-w-[140px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-secondary p-3">
+                              <p className="text-xs font-semibold text-gray-600 dark:text-gray-300 break-words">{stores.find(s => s.id === sid)?.name || sid}</p>
+                              <p className="text-xl font-black tabular-nums text-accent">{batchUnitsByStore[sid] ?? 0} <span className="text-xs font-semibold">uds</span></p>
+                          </div>
+                      ))}
+                  </div>
               </div>
 
               <div className="p-6 bg-gray-50 dark:bg-gray-900 border-t dark:border-gray-800 flex flex-col sm:flex-row justify-between items-center gap-6">

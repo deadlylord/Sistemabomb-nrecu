@@ -2,6 +2,11 @@
 
 **Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
 
+## Unidades por local en el lote de Compras — 1.1.231 (main autorizado)
+
+- Al pie del lote, antes del total general y finalizar, se muestran las unidades del borrador sumadas por sede seleccionada (incluye cero y excluye sedes desmarcadas). Reutiliza el cálculo memorizado del total existente; no agrega lecturas, listeners, escrituras ni cambia el guardado o los totales en pesos.
+- Pruebas focalizadas 5/5 (totales por local, cambios de cantidad, sedes y búsqueda existente); guardado intacto. Compilación completa y comprobación visual/despliegue pendientes; el entorno no dispone de dependencias del proyecto.
+
 ## Existencias multisede en Compras — 1.1.230 (main autorizado)
 
 - Búsqueda: stock por sede autorizada y bodega separada (según permisos existentes), totales solo cuando todos los datos del conjunto están confirmados. Un producto sin registro confirmado se diferencia del agotado, error, caché y carga pendiente; los nombres ambiguos, duplicados e inventario inválido se señalan sin inventar cantidades. Roles no administrativos conservan solo la sede asignada y muestran el último dato sin confirmar, sin proyectar ni inferir ausencia.
