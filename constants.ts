@@ -57,7 +57,8 @@ export const generateUniqueSku = (name: string, existingSkus: Set<string>): stri
 };
 
 export const APP_VERSIONS: VersionLog[] = [
-  { version: '1.1.231', date: '2026-12-18', description: 'Total de unidades por local al finalizar el lote de compras', isCurrent: true, changes: ['Agrega el total de unidades del lote por cada sede seleccionada junto al resumen final, sin nuevas consultas.'] },
+  { version: '1.1.232', date: '2026-12-18', description: 'Catálogo del POS más compacto en móvil', isCurrent: true, changes: ['Agrupa los controles del catálogo en móvil, mantiene visible el buscador sin abrir el teclado automáticamente y muestra tarjetas por tandas al desplazarse.'] },
+  { version: '1.1.231', date: '2026-12-18', description: 'Total de unidades por local al finalizar el lote de compras', changes: ['Agrega el total de unidades del lote por cada sede seleccionada junto al resumen final, sin nuevas consultas.'] },
   { version: '1.1.230', date: '2026-12-18', description: 'Existencias multisede y proyección de compra', isCurrent: false, changes: ['Muestra stock actual de tienda y bodega por sede autorizada en los resultados de Compras y en el lote en preparación.', 'Calcula las unidades estimadas después de comprar con los datos confirmados, reutilizando las suscripciones existentes sin nuevas consultas.'] },
   { version: '1.1.229', date: '2026-12-18', description: 'Restaurar búsqueda por marca en Compras', isCurrent: false, changes: ['El buscador de productos de Compras vuelve a reconocer el campo marca/proveedor, además del nombre y SKU, sin nuevas consultas.'] },
   { version: '1.1.226', date: '2026-11-28', description: 'Total general del lote en Compras', isCurrent: false, changes: ['Agrega el Total Lote (valor total y unidades sumadas de todas las tiendas seleccionadas) en el encabezado y pie del lote en Compras.'] },

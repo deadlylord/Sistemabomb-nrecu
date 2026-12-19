@@ -2,6 +2,12 @@
 
 **Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
 
+## Catálogo móvil del POS — 1.1.232
+
+- El catálogo usa el desplazamiento de la página en móvil, con dos columnas en teléfonos, buscador fijo bajo la cabecera y espacio para la navegación, herramientas y carrito. Las categorías se desplazan de lado y el orden de negocio conserva las cuatro opciones para administradores.
+- El buscador sigue disponible sin abrir el teclado al entrar ni al agregar desde una tarjeta. El escaneo por teclado, la selección de prendas para abonos por traer y los permisos de bodega conservan sus rutas. El catálogo filtra y ordena el inventario completo antes de mostrar tarjetas en tandas. Se puede avanzar con el botón «Mostrar más productos». Sin cambios en Firebase, consultas ni guardado.
+- Se comprobó la sintaxis TSX y se ejercitaron búsqueda y escáner con una simulación. Pendientes la compilación completa y una comprobación visual de desplazamiento, teclado y áreas seguras en iPhone.
+
 ## Unidades por local en el lote de Compras — 1.1.231 (main autorizado)
 
 - Al pie del lote, antes del total general y finalizar, se muestran las unidades del borrador sumadas por sede seleccionada (incluye cero y excluye sedes desmarcadas). Reutiliza el cálculo memorizado del total existente; no agrega lecturas, listeners, escrituras ni cambia el guardado o los totales en pesos.

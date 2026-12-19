@@ -16,7 +16,7 @@ test('each repeated barcode and Enter adds exactly once, without auto-adding a p
   try {
     const handlers=new Set();
     class Element {}
-    class Input extends Element {value='';focus(){}}
+    class Input extends Element {value='';focusCount=0;focus(){this.focusCount++;}}
     Object.assign(globalThis,{HTMLElement:Element,HTMLInputElement:Input,HTMLTextAreaElement:class extends Element{},HTMLSelectElement:class extends Element{},window:{addEventListener:(_,fn)=>handlers.add(fn),removeEventListener:(_,fn)=>handlers.delete(fn)},setTimeout:()=>1,clearTimeout:()=>{}});
     const result=await build({stdin:{contents:"export {default} from './components/PosView';export {ViewFiltersProvider} from './services/viewFilters';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',external:['react'],plugins:[{name:'child-stubs',setup(b){b.onResolve({filter:/^\.\/(ProductGrid|ProductPerformanceModal|CartPanel|DailySalesReportModal|CreateIncidentModal|EditProductImageModal|SellVoucherModal|CheckVoucherModal|EditProductModal)$/},args=>({path:args.path,namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function Stub(){return null}'}));}}]});
     const path=join(dir,'pos.mjs');await writeFile(path,result.outputFiles[0].text);
@@ -26,6 +26,7 @@ test('each repeated barcode and Enter adds exactly once, without auto-adding a p
     const props={inventory:[product('short','SKU-1'),product('long','SKU-12'),{...product('zero','ZERO-1'),stock:0,categoryId:'zero-category'}],categories:[{id:'zero-category',name:'Sin existencias'}],sellers:[],stores:[],sales:[],purchases:[],layaways:[],allCustomers:[],activeCart:[],heldCarts:[],dailyNotes:[],incidents:[],roles:[],giftVouchers:[],ceoNotes:[],verifiedProducts:new Set(),currentUser:{id:'s',roleId:'seller'},currentStore:{id:'m1'},onAddToCart:p=>added.push(p.id),onClearVerifications:()=>{}};
     const screen=(store,scope='s:mayla')=>React.createElement(ViewFiltersProvider,{key:scope},React.createElement(Pos,{...props,key:store,currentStore:{id:store}}));
     await act(async()=>{renderer=create(screen('m1'),{createNodeMock:node=>node.type==='input'?input:null});});
+    assert.equal(input.focusCount,1,'desktop focuses search on mount');
     const search=()=>renderer.root.findAllByType('input').find(n=>typeof n.props.onKeyDown==='function');
     const enter=()=>{let prevented=false,stopped=false;return {key:'Enter',target:input,currentTarget:input,repeat:false,get defaultPrevented(){return prevented},preventDefault(){prevented=true},stopPropagation(){stopped=true}};};
     for(let scan=0;scan<3;scan++){
@@ -48,7 +49,7 @@ test('each repeated barcode and Enter adds exactly once, without auto-adding a p
     await act(async()=>renderer.update(screen('m1','other:company')));
     assert.equal(search().props.value,'','new user/company starts with an empty search');
     assert.equal(renderer.root.findAllByType('button').some(n=>n.children.join('')==='Sin existencias'),false);
-    const preOrderButton=renderer.root.findAllByType('button').find(n=>n.props['aria-pressed']===false);
+    const preOrderButton=renderer.root.findAllByType('button').find(n=>n.children.some(child=>typeof child==='string'&&child.includes('Abono por traer')));
     await act(async()=>preOrderButton.props.onClick());
     assert.equal(renderer.root.findAllByType('button').some(n=>n.children.join('')==='Sin existencias'),true);
     const grid=renderer.root.findAll(n=>Array.isArray(n.props.products))[0];
@@ -56,6 +57,24 @@ test('each repeated barcode and Enter adds exactly once, without auto-adding a p
     assert.ok(grid.props.products.some(p=>p.id==='zero'));
     input.value='ZERO-1';await act(async()=>search().props.onChange({target:input}));
     await act(async()=>search().props.onKeyDown(enter()));assert.equal(added.at(-1),'zero');
+
+    window.matchMedia=()=>({matches:false});
+    input.focusCount=0;
+    await act(async()=>renderer.update(screen('m1','mobile:company')));
+    assert.equal(input.focusCount,0,'mobile mount leaves the keyboard closed');
+    const mobilePreOrder=renderer.root.findAllByType('button').find(n=>n.children.some(child=>typeof child==='string'&&child.includes('Abono por traer')));
+    await act(async()=>mobilePreOrder.props.onClick());
+    const mobileGrid=renderer.root.findAll(n=>Array.isArray(n.props.products))[0];
+    assert.equal(mobileGrid.props.progressive,true);
+    assert.equal(mobileGrid.props.preOrderSelection,true);
+    await act(async()=>mobileGrid.props.onAddToCart(props.inventory[2]));
+    assert.equal(input.focusCount,0,'adding from a card keeps the keyboard closed');
+    const returnToSale=renderer.root.findAllByType('button').find(n=>n.children.includes('Volver a venta'));
+    await act(async()=>returnToSale.props.onClick());
+    const beforeScan=added.length;
+    await act(async()=>{for(const key of 'SKU-12')for(const fn of handlers)fn({key,target:new Element(),repeat:false});for(const fn of handlers)fn({key:'Enter',target:new Element(),repeat:false,preventDefault(){}});});
+    assert.deepEqual(added.slice(beforeScan),['long']);
+    assert.equal(input.focusCount,0,'scanning from outside the field leaves the mobile keyboard closed');
 
   } finally {
     if(renderer)await act(async()=>renderer.unmount());
