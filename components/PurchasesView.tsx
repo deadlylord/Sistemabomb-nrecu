@@ -7,6 +7,7 @@ import { formatCOP, encodePrice, normalizeText } from '../constants';
 import EditPurchaseModal from './EditPurchaseModal';
 import EditProductImageModal from './EditProductImageModal';
 import { LabelPrintModal } from './LabelPrintModal';
+import { buildPurchaseStockIndex, purchaseStockAt, purchaseStockTotals, projectedPurchaseStock, type PurchaseStockLine, type PurchaseStockSourceState } from '../services/purchaseStock';
 
 const WarehousePanel = lazy(() => import('./WarehousePanel'));
 
@@ -15,6 +16,11 @@ interface PurchasesViewProps {
   purchases: Purchase[];
   inventory: Product[];
   allInventoryForSearch?: Product[];
+  stockInventory: Product[];
+  stockStores: Store[];
+  stockCompanyId: string;
+  stockStates: ReadonlyMap<string, PurchaseStockSourceState>;
+  showWarehouseStock: boolean;
   categories: Category[];
   stores: Store[];
   currentStoreId: string;
@@ -49,7 +55,51 @@ const toYYYYMMDD = (date: Date) => {
     return `${year}-${month}-${day}`;
 };
 
-const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchases, inventory, allInventoryForSearch, categories, stores, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
+const stockColor = (quantity: number) => quantity === 0 ? 'text-red-600 dark:text-red-400' : quantity <= 2 ? 'text-amber-700 dark:text-amber-300' : 'text-green-700 dark:text-green-400';
+
+const PurchaseStockValue: React.FC<{ row: PurchaseStockLine; showWarehouse: boolean }> = ({ row, showWarehouse }) => {
+  if (row.stock === null) {
+    const message = row.state === 'ambiguous' ? 'Revisar nombre / duplicados'
+      : row.state === 'invalid' ? 'Revisar stock'
+      : row.state === 'error' ? 'No disponible'
+      : row.state === 'unconfirmed' ? 'Sin confirmar' : 'Cargando…';
+    return <span className="text-gray-500 dark:text-gray-400">{message}</span>;
+  }
+  return <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    <span>Tienda: <strong className={stockColor(row.stock)}>{row.stock}</strong></span>
+    {showWarehouse && <span>Bodega: <strong>{row.warehouse ?? '—'}</strong></span>}
+    {row.registered === false && <span className="italic text-gray-500 dark:text-gray-400">Sin registrar</span>}
+    {row.disabled && <span className="text-amber-700 dark:text-amber-300">Inactivo</span>}
+    {row.state === 'unconfirmed' && <span className="italic text-gray-500 dark:text-gray-400">Último dato · sin confirmar</span>}
+  </span>;
+};
+
+const PurchaseStockSummary: React.FC<{ rows: { store: Store; row: PurchaseStockLine; showWarehouse: boolean }[] }> = ({ rows }) => {
+  if (!rows.length) return null;
+  const totals = purchaseStockTotals(rows.map(entry => entry.row));
+  return <div className="mt-2 space-y-1 text-xs text-gray-600 dark:text-gray-300">
+    {rows.map(({ store, row, showWarehouse }) => <div key={store.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="font-semibold">{store.name}</span>
+      <PurchaseStockValue row={row} showWarehouse={showWarehouse} />
+    </div>)}
+    {totals.stock !== null && <div className="font-bold border-t border-gray-200 dark:border-gray-700 pt-1">
+      Total tienda: {totals.stock}{totals.warehouse !== null && <> · Total bodega: {totals.warehouse}</>}
+    </div>}
+  </div>;
+};
+
+const PurchaseBatchStock: React.FC<{ row: PurchaseStockLine; showWarehouse: boolean; quantity?: string }> = ({ row, showWarehouse, quantity }) => {
+  const projected = projectedPurchaseStock(row, quantity);
+  return <div className="mb-2 text-xs rounded-md bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-2 text-gray-600 dark:text-gray-300">
+    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="font-semibold">Existencias actuales:</span>
+      <PurchaseStockValue row={row} showWarehouse={showWarehouse} />
+    </div>
+    {projected !== null && <p className="mt-1 font-semibold">Tienda después de comprar (estimado): {projected}</p>}
+  </div>;
+};
+
+const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchases, inventory, allInventoryForSearch, stockInventory, stockStores, stockCompanyId, stockStates, showWarehouseStock, categories, stores, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
   const [productSearch, setProductSearch] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeStoreIds, setActiveStoreIds] = useState<string[]>([currentStoreId]);
@@ -112,6 +162,13 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
     inventory.forEach(p => { if (!existingIds.has(p.id)) unified.push(p); });
     return unified;
   }, [allInventoryForSearch, inventory]);
+
+  // No Firebase access: index the authorized stock snapshot once per change,
+  // not once per keystroke or per row of the draft.
+  const stockStoreIds = useMemo(() => new Set(stockStores.map(store => store.id)), [stockStores]);
+  const stockIndex = useMemo(() => buildPurchaseStockIndex(stockInventory, stockStoreIds, stockCompanyId), [stockInventory, stockStoreIds, stockCompanyId]);
+  const canViewPurchaseWarehouse = (storeId: string) => showWarehouseStock && !!warehouseAccess?.storeIds.has(storeId);
+  const getPurchaseStock = (storeId: string, name: string) => purchaseStockAt(stockIndex, storeId, name, stockStoreIds.has(storeId) ? stockStates.get(storeId) : 'error', canViewPurchaseWarehouse(storeId));
 
   const existingSuppliers = useMemo(() => {
     const suppliers = new Set<string>();
@@ -719,7 +776,7 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                         <div className="max-h-[450px] overflow-y-auto divide-y dark:divide-gray-800">
                             {suggestedProducts.map((p) => (
                                 <div key={p.id} className="p-4 flex flex-col sm:flex-row items-center justify-between hover:bg-accent/5 transition-colors gap-4">
-                                    <div className="flex items-center gap-4 flex-1">
+                                    <div className="flex items-start gap-4 flex-1 w-full min-w-0">
                                         <div 
                                             className="w-14 h-14 rounded-xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center overflow-hidden border border-gray-200 dark:border-gray-700 flex-shrink-0 cursor-zoom-in relative group/thumb"
                                             onClick={() => p.imageUrl && setPreviewImage(p.imageUrl)}
@@ -735,9 +792,10 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                                                 </div>
                                             )}
                                         </div>
-                                        <div>
+                                        <div className="min-w-0">
                                             <p className="font-black text-sm uppercase tracking-tight">{p.name}</p>
                                             <p className="text-[10px] text-slate-500 font-mono">{p.sku} • {p.supplier || 'Genérico'}</p>
+                                            <PurchaseStockSummary rows={stockStores.map(store => ({ store, row: getPurchaseStock(store.id, p.name), showWarehouse: canViewPurchaseWarehouse(store.id) }))} />
                                         </div>
                                     </div>
                                     <div className="flex flex-wrap gap-2 justify-end">
@@ -880,6 +938,7 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                                       const store = stores.find(s => s.id === sid);
                                       return (
                                       <td key={sid} className="p-4 border-l dark:border-gray-700" style={{ borderLeftColor: `${store?.accentColor}33` }}>
+                                          <PurchaseBatchStock row={getPurchaseStock(sid, item.productName)} showWarehouse={canViewPurchaseWarehouse(sid)} quantity={isProcessingBatch ? undefined : item.storeEntries[sid]?.quantity} />
                                           <div className="grid grid-cols-3 gap-2">
                                               <div className="flex flex-col gap-1">
                                                   <div className="flex justify-between items-center px-1">

@@ -2,6 +2,13 @@
 
 **Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
 
+## Existencias multisede en Compras — 1.1.230 (main autorizado)
+
+- Búsqueda: stock por sede autorizada y bodega separada (según permisos existentes), totales solo cuando todos los datos del conjunto están confirmados. Un producto sin registro confirmado se diferencia del agotado, error, caché y carga pendiente; los nombres ambiguos, duplicados e inventario inválido se señalan sin inventar cantidades. Roles no administrativos conservan solo la sede asignada y muestran el último dato sin confirmar, sin proyectar ni inferir ausencia.
+- Lote: existencias actuales y estimación de tienda tras la cantidad indicada, únicamente con stock confirmado y fuera del guardado; no altera entradas, selecciones, precio, costo, marca, historial, etiquetas, envíos a bodega ni funciones de compra/escritura. Se indexan los productos ya cargados por empresa, sede y nombre en memoria.
+- Se conserva la consulta existente de inventario de cada sede administrativa. Los eventos de metadatos confirman sincronización y solo actualizan el estado de visualización cuando cambia, sin reconstruir el catálogo ante eventos exclusivamente de metadatos. No se añade consulta, listener, escritura, dependencia ni se altera el alcance; el número real de lecturas facturadas aún no se midió.
+- Pruebas focalizadas Node: 8/8 (búsqueda, stock, aislamiento, permisos de bodega, ausencia/cero, caché, error, duplicados, estimación y suscripciones simuladas); código de búsqueda, adición, cálculo y registro de compras conservado. Compilación y typecheck completos no ejecutados: entorno sin dependencias y TypeScript no disponible en caché. Validación de sesión, móvil/escritorio real y despliegue Netlify pendientes. No se modifican Firebase, permisos, reglas ni datos productivos.
+
 ## Búsqueda por marca en Compras — 1.1.229 (hotfix main autorizado)
 
 - La búsqueda de productos del lote solo comparaba nombre y SKU; se añade el campo `supplier` (marca/proveedor) con la misma normalización. Se conservan origen de datos, selección de tiendas, deduplicación por nombre y máximo de 15 sugerencias, sin consultas ni escrituras adicionales.
