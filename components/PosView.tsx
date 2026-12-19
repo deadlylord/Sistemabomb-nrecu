@@ -15,6 +15,13 @@ import { formatCOP, normalizeText } from '../constants';
 import EditProductModal from './EditProductModal';
 
 const WAREHOUSE_CATEGORY_ID = ':store-warehouse';
+const POS_DESKTOP_QUERY = '(min-width: 1024px)';
+
+type BusinessSortMode = 'inteligente' | 'tendencias' | 'recompra' | 'alfabetico';
+
+function focusDesktopSearch(input: HTMLInputElement | null) {
+  if (window.matchMedia?.(POS_DESKTOP_QUERY).matches !== false) input?.focus();
+}
 
 interface PosViewProps {
   onMoveWarehouse?: OpenWarehouseMovement;
@@ -67,6 +74,16 @@ interface PosViewProps {
 
 const PosView: React.FC<PosViewProps> = (props) => {
   const [preOrderSelection, setPreOrderSelection] = useState(false);
+  const [isMobileCatalog, setIsMobileCatalog] = useState(() => window.matchMedia?.(POS_DESKTOP_QUERY).matches === false);
+
+  useEffect(() => {
+    const desktop = window.matchMedia?.(POS_DESKTOP_QUERY);
+    if (!desktop) return;
+    const update = () => setIsMobileCatalog(!desktop.matches);
+    desktop.addEventListener?.('change', update);
+    update();
+    return () => desktop.removeEventListener?.('change', update);
+  }, []);
   const previousCartSize = useRef(props.activeCart.length);
   useEffect(() => {
     if (previousCartSize.current > 0 && props.activeCart.length === 0) setPreOrderSelection(false);
@@ -80,7 +97,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
     setSearchTerm('');
     setIsMobileCartOpen(false);
     setMobilePosPanel(null);
-    searchInputRef.current?.focus();
+    focusDesktopSearch(searchInputRef.current);
   };
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -93,7 +110,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
   useEffect(() => {
     if (!warehouseCategoryVisible && selectedCategoryId === WAREHOUSE_CATEGORY_ID) setSelectedCategoryId(null);
   }, [warehouseCategoryVisible, selectedCategoryId]);
-  const [businessSortMode, setBusinessSortMode] = useState<'inteligente' | 'tendencias' | 'recompra' | 'alfabetico'>('alfabetico');
+  const [businessSortMode, setBusinessSortMode] = useState<BusinessSortMode>('alfabetico');
   const [searchTerm, setSearchTerm] = useViewFilter('PosView:searchTerm', '');
   const [isSalesReportModalOpen, setIsSalesReportModalOpen] = useState(false);
   const [isIncidentModalOpen, setIsIncidentModalOpen] = useState(false);
@@ -167,8 +184,8 @@ const PosView: React.FC<PosViewProps> = (props) => {
   const { onClearVerifications } = props;
 
   useEffect(() => {
-    // Auto-focus search input on mount
-    searchInputRef.current?.focus();
+    // Keep the desktop scanner workflow without opening the mobile keyboard.
+    focusDesktopSearch(searchInputRef.current);
   }, []);
 
   useEffect(() => {
@@ -201,7 +218,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
             handleAddToCartWithAnimation(product);
             barcodeBufferRef.current = '';
             e.preventDefault();
-            searchInputRef.current?.focus();
+            focusDesktopSearch(searchInputRef.current);
             return;
           }
         }
@@ -212,7 +229,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
           if (key === "'" || key === ",") key = "-";
 
           if (diff < 40 && isInput && barcodeBufferRef.current.length > 0) {
-            searchInputRef.current?.focus();
+            focusDesktopSearch(searchInputRef.current);
             setSearchTerm(barcodeBufferRef.current + key);
             barcodeBufferRef.current = '';
           } else {
@@ -343,7 +360,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
 
     if (searchInputRef.current) {
       searchInputRef.current.value = '';
-      searchInputRef.current.focus();
+      focusDesktopSearch(searchInputRef.current);
     }
 
     setTimeout(() => {
@@ -544,7 +561,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
       return sortedResult;
   }, [props.inventory, selectedCategoryId, searchTerm, newArrivalsInventory, isAdmin, recentSalesMap, businessSortMode, preOrderSelection, warehouseSelected, warehouseStore]);
 
-  const commonButtonClasses = "px-3 py-1.5 text-sm font-bold transition-colors duration-300 rounded-full";
+  const commonButtonClasses = "max-lg:shrink-0 max-lg:whitespace-nowrap px-3 py-1.5 text-sm font-bold transition-colors duration-300 rounded-full";
   const activeButtonClasses = "bg-accent text-white shadow-md shadow-accent/30";
   const inactiveButtonClasses = "bg-white dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700/80 hover:text-slate-800 dark:hover:text-slate-200";
   
@@ -792,24 +809,29 @@ const PosView: React.FC<PosViewProps> = (props) => {
     </div>
   );
 
+  // App’s mobile main already reserves 80px for navigation. Add room for the POS action bar.
   return (
-    <div className="p-4 h-full">
+    <div className="vestika-pos px-1 pt-1 pb-[calc(72px+env(safe-area-inset-bottom))] lg:p-4 lg:h-full">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-8 xl:col-span-9 h-[calc(100vh-68px)] sticky top-[60px] pb-24 lg:pb-0" id="product-grid-container">
-            <div className="bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-slate-200 dark:border-slate-800 p-3 rounded-xl shadow-lg flex flex-col h-full">
-                <div className="flex-shrink-0">
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                        <p className="text-sm text-slate-600 dark:text-slate-300">{preOrderSelection ? 'Por traer: selecciona prendas, incluso con stock 0.' : 'Selecciona prendas para la venta.'}</p>
-                        <button type="button" onClick={startPreOrderSelection} aria-pressed={preOrderSelection} className="shrink-0 flex items-center gap-2 rounded-lg bg-yellow-500 px-3 py-2 text-sm font-bold text-white hover:bg-yellow-600">
+        <div className="min-w-0 lg:col-span-8 xl:col-span-9 lg:h-[calc(100vh-68px)] lg:sticky lg:top-[60px]" id="product-grid-container">
+            <div className="bg-white lg:bg-white/80 dark:bg-slate-900 lg:dark:bg-slate-900/75 lg:backdrop-blur-xl border border-slate-200 dark:border-slate-800 p-2 lg:p-3 rounded-xl shadow-lg flex flex-col lg:h-full">
+                <div className="contents lg:block lg:flex-shrink-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2 lg:flex-nowrap lg:gap-2 lg:mb-3">
+                        <p className="min-w-0 flex-1 lg:flex-initial text-xs lg:text-sm text-slate-600 dark:text-slate-300">
+                            <span className="lg:hidden">{preOrderSelection ? 'Por traer · admite stock 0' : 'Venta'}</span>
+                            <span className="hidden lg:inline">{preOrderSelection ? 'Por traer: selecciona prendas, incluso con stock 0.' : 'Selecciona prendas para la venta.'}</span>
+                        </p>
+                        <button type="button" onClick={startPreOrderSelection} aria-pressed={preOrderSelection} className="shrink-0 flex items-center gap-1 lg:gap-2 rounded-lg bg-yellow-500 px-2 lg:px-3 min-h-9 lg:min-h-0 lg:py-2 text-xs lg:text-sm font-bold text-white hover:bg-yellow-600">
                             <TruckIcon className="w-4 h-4" /> Abono por traer
                         </button>
-                        {preOrderSelection && <button type="button" onClick={() => setPreOrderSelection(false)} className="text-sm text-accent underline shrink-0">Volver a venta</button>}
+                        {preOrderSelection && <button type="button" onClick={() => setPreOrderSelection(false)} className="min-h-9 lg:min-h-0 px-1 lg:px-0 text-xs lg:text-sm text-accent underline shrink-0">Volver a venta</button>}
                     </div>
-                    <div className="space-y-3 mb-3">
-                        <div className="relative w-full">
+                    <div className="contents lg:block lg:space-y-3 lg:mb-3">
+                        <div className="sticky top-16 z-40 mb-2 w-full bg-white dark:bg-slate-900 lg:relative lg:top-auto lg:z-auto lg:mb-0 lg:bg-transparent lg:dark:bg-transparent">
                             <input 
                                 ref={searchInputRef}
                                 type="text"
+                                aria-label="Buscar productos por nombre, proveedor o código"
                                 placeholder="Buscar por nombre o proveedor..."
                                 value={searchTerm}
                                 onChange={e => {
@@ -855,7 +877,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
                                                 setSearchTerm('');
                                                 if (searchInputRef.current) {
                                                     searchInputRef.current.value = '';
-                                                    searchInputRef.current.focus();
+                                                    focusDesktopSearch(searchInputRef.current);
                                                 }
                                             }
                                         }
@@ -870,7 +892,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
                                 <button
                                     onClick={() => {
                                         setSearchTerm('');
-                                        searchInputRef.current?.focus();
+                                        focusDesktopSearch(searchInputRef.current);
                                     }}
                                     className="absolute top-0 right-0 inline-flex items-center justify-center h-full w-10 text-gray-500 hover:text-gray-800 dark:hover:text-white"
                                     aria-label="Limpiar búsqueda"
@@ -879,9 +901,10 @@ const PosView: React.FC<PosViewProps> = (props) => {
                                 </button>
                             )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-semibold text-slate-500 dark:text-slate-400 mr-2">Categorías:</span>
+                        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 mb-2 lg:flex-wrap lg:overflow-visible lg:pb-0 lg:mb-0" role="group" aria-label="Categorías">
+                            <span className="hidden lg:inline text-sm font-semibold text-slate-500 dark:text-slate-400 mr-2">Categorías:</span>
                             <button
+                                aria-pressed={selectedCategoryId === null}
                                 onClick={() => setSelectedCategoryId(null)}
                                 className={`${commonButtonClasses} ${selectedCategoryId === null ? activeButtonClasses : inactiveButtonClasses}`}
                             >
@@ -900,6 +923,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
                             {categoriesWithStock.map(cat => (
                                 <button
                                     key={cat.id}
+                                    aria-pressed={selectedCategoryId === cat.id}
                                     onClick={() => setSelectedCategoryId(cat.id)}
                                     className={`${commonButtonClasses} ${selectedCategoryId === cat.id ? activeButtonClasses : inactiveButtonClasses}`}
                                 >
@@ -908,55 +932,70 @@ const PosView: React.FC<PosViewProps> = (props) => {
                             ))}
                         </div>
                         {isAdmin && !warehouseSelected && (
-                            <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-200/30 dark:border-slate-800/30">
-                                <span className="text-xs font-black text-slate-500 dark:text-slate-400 mr-2 uppercase tracking-wider flex items-center gap-1">
-                                  📊 Orden de Negocio (30 días):
-                                </span>
-                                <button
-                                    onClick={() => setBusinessSortMode('inteligente')}
-                                    className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
-                                        businessSortMode === 'inteligente'
-                                            ? 'bg-accent text-white ring-2 ring-accent/30'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                    }`}
-                                    title="Híbrido de ventas recientes y bajas existencias"
-                                >
-                                    🔥 Inteligente
-                                </button>
-                                <button
-                                    onClick={() => setBusinessSortMode('tendencias')}
-                                    className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
-                                        businessSortMode === 'tendencias'
-                                            ? 'bg-accent text-white ring-2 ring-accent/30'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                    }`}
-                                    title="Más vendidos en los últimos 30 días"
-                                >
-                                    📈 Tendencias
-                                </button>
-                                <button
-                                    onClick={() => setBusinessSortMode('recompra')}
-                                    className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
-                                        businessSortMode === 'recompra'
-                                            ? 'bg-accent text-white ring-2 ring-accent/30'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                    }`}
-                                    title="Productos en demanda con stock crítico"
-                                >
-                                    🚨 Recompra Urgente
-                                </button>
-                                <button
-                                    onClick={() => setBusinessSortMode('alfabetico')}
-                                    className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
-                                        businessSortMode === 'alfabetico'
-                                            ? 'bg-accent text-white ring-2 ring-accent/30'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                    }`}
-                                    title="Orden alfabético de la A a la Z"
-                                >
-                                    🔤 Alfabético
-                                </button>
-                            </div>
+                            <>
+                                <label className="lg:hidden mb-2 flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/30 dark:border-slate-800/30 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                    Orden de negocio (30 días)
+                                    <select
+                                        value={businessSortMode}
+                                        onChange={e => setBusinessSortMode(e.target.value as BusinessSortMode)}
+                                        className="min-w-0 max-w-[55%] min-h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-base"
+                                    >
+                                        <option value="inteligente">Inteligente</option>
+                                        <option value="tendencias">Tendencias</option>
+                                        <option value="recompra">Recompra Urgente</option>
+                                        <option value="alfabetico">Alfabético</option>
+                                    </select>
+                                </label>
+                                <div className="hidden lg:flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-200/30 dark:border-slate-800/30">
+                                    <span className="text-xs font-black text-slate-500 dark:text-slate-400 mr-2 uppercase tracking-wider flex items-center gap-1">
+                                      📊 Orden de Negocio (30 días):
+                                    </span>
+                                    <button
+                                        onClick={() => setBusinessSortMode('inteligente')}
+                                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
+                                            businessSortMode === 'inteligente'
+                                                ? 'bg-accent text-white ring-2 ring-accent/30'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                        }`}
+                                        title="Híbrido de ventas recientes y bajas existencias"
+                                    >
+                                        🔥 Inteligente
+                                    </button>
+                                    <button
+                                        onClick={() => setBusinessSortMode('tendencias')}
+                                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
+                                            businessSortMode === 'tendencias'
+                                                ? 'bg-accent text-white ring-2 ring-accent/30'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                        }`}
+                                        title="Más vendidos en los últimos 30 días"
+                                    >
+                                        📈 Tendencias
+                                    </button>
+                                    <button
+                                        onClick={() => setBusinessSortMode('recompra')}
+                                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
+                                            businessSortMode === 'recompra'
+                                                ? 'bg-accent text-white ring-2 ring-accent/30'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                        }`}
+                                        title="Productos en demanda con stock crítico"
+                                    >
+                                        🚨 Recompra Urgente
+                                    </button>
+                                    <button
+                                        onClick={() => setBusinessSortMode('alfabetico')}
+                                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all ${
+                                            businessSortMode === 'alfabetico'
+                                                ? 'bg-accent text-white ring-2 ring-accent/30'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                        }`}
+                                        title="Orden alfabético de la A a la Z"
+                                    >
+                                        🔤 Alfabético
+                                    </button>
+                                </div>
+                            </>
                         )}
                         {!warehouseSelected && warehouseStore && warehouseStore.warehouseSendEnabled !== false && showWarehouseSendAction && (
                             <div className="flex items-center justify-between gap-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 px-3 py-1.5 text-xs">
@@ -972,7 +1011,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
                         )}
                     </div>
                 </div>
-                <div className="flex-grow overflow-y-auto pr-2 -mr-3">
+                <div className="lg:flex-grow lg:overflow-y-auto lg:pr-2 lg:-mr-3">
                     {warehouseSelected && filteredInventory.length === 0 && (
                         <p className="p-4 text-sm text-slate-500 dark:text-slate-400">No hay productos en bodega que coincidan con la búsqueda.</p>
                     )}
@@ -981,7 +1020,8 @@ const PosView: React.FC<PosViewProps> = (props) => {
                         warehouseStore={warehouseStore}
                         onMoveWarehouse={warehouseSelected ? props.onMoveWarehouse : (warehouseStore?.warehouseSendEnabled !== false && showWarehouseSendAction ? props.onMoveWarehouse : undefined)}
                         preOrderSelection={preOrderSelection}
-                        products={filteredInventory} 
+                        products={filteredInventory}
+                        progressive={isMobileCatalog}
                         performanceTrends={performanceTrends}
                         onAddToCart={handleAddToCartWithAnimation} 
                         onEditImage={setEditingProductImage}
