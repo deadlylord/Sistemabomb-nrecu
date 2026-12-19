@@ -17,13 +17,28 @@ import {
 import { formatCOP } from '../constants';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, Legend } from 'recharts';
 
+type DataStatus = 'loading' | 'ready' | 'error';
+
+const inventoryReference = (product: Product) => {
+  const sku = product.sku?.trim().toLowerCase();
+  if (sku && sku !== 'n/a') return `sku:${sku}`;
+  const name = product.name?.trim().toLowerCase();
+  return name ? `name:${name}` : '';
+};
+
+const DataNotice = ({ message }: { message: string }) => (
+  <p role="status" className="p-4 rounded-xl bg-slate-100 text-sm text-slate-600 dark:bg-slate-800 dark:text-slate-300">{message}</p>
+);
+
 interface CeoCenterViewProps {
   companyId: string;
   selectedStoreId: string;
   onSelectStore: (storeId: string) => void;
   sales: Sale[];
+  salesStatusByStore?: Readonly<Record<string, DataStatus>>;
   layaways: Layaway[];
   inventory: Product[];
+  inventoryStatus?: DataStatus;
   purchases: Purchase[];
   expenses: Expense[];
   stores: Store[];
@@ -40,8 +55,10 @@ type SubTab = 'consolidated' | 'product_performance' | 'slow' | 'store_info' | '
 export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
   companyId, selectedStoreId, onSelectStore,
   sales: rawSales,
+  salesStatusByStore,
   layaways: rawLayaways,
   inventory: rawInventory,
+  inventoryStatus = 'ready',
   purchases: rawPurchases,
   expenses: rawExpenses,
   stores: rawStores,
@@ -80,17 +97,28 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
   const [isInsightsLoading, setIsInsightsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const aiScopeKey = JSON.stringify([companyId, currentUser.id, selectedStoreId, timeRange]);
+  // Exclude training stores
+  const nonTrainingStores = useMemo(() => stores.filter(s => !s.name.toLowerCase().includes('training')), [stores]);
+  const nonTrainingStoreIds = useMemo(() => nonTrainingStores.map(s => s.id), [nonTrainingStores]);
+
+  const targetStoreIds = selectedStoreId === 'all' ? nonTrainingStoreIds : nonTrainingStoreIds.filter(id => id === selectedStoreId);
+  const salesStatusFor = (storeId: string): DataStatus => salesStatusByStore
+    ? salesStatusByStore[storeId] ?? 'loading'
+    : 'ready';
+  const salesMessage = !targetStoreIds.length ? 'Selecciona una sede operativa para consultar sus ventas.' : targetStoreIds.some(id => salesStatusFor(id) === 'error')
+    ? 'No se pudieron cargar las ventas de todas las sedes seleccionadas.'
+    : targetStoreIds.some(id => salesStatusFor(id) !== 'ready') ? 'Cargando ventas de las sedes seleccionadas…' : '';
+  const inventoryMessage = inventoryStatus === 'error' ? 'No se pudo cargar el inventario de todas las sedes autorizadas.'
+    : inventoryStatus === 'loading' ? 'Cargando inventario de las sedes autorizadas…' : '';
+  const inventoryAnalysisMessage = salesMessage || inventoryMessage;
+
+  const aiScopeKey = JSON.stringify([companyId, currentUser.id, selectedStoreId, timeRange, inventoryAnalysisMessage]);
   const beginChat = useAsyncScope(aiScopeKey);
   const beginInsights = useAsyncScope(aiScopeKey);
   useEffect(() => {
     setChatMessages([]); setChatInput(''); setProactiveInsights('');
     setIsAiLoading(false); setIsInsightsLoading(false);
   }, [aiScopeKey]);
-
-  // Exclude training stores
-  const nonTrainingStores = useMemo(() => stores.filter(s => !s.name.toLowerCase().includes('training')), [stores]);
-  const nonTrainingStoreIds = useMemo(() => nonTrainingStores.map(s => s.id), [nonTrainingStores]);
 
   // Filter helper based on date range
   const isWithinTimeRange = (dateStr: string) => {
@@ -224,55 +252,6 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
     return { previousSalesAmount, previousUnits, currentUnits, currentTickets, previousTickets, currentAverageTicket, previousAverageTicket, unitsPerTicket, salesChangePct, ticketChangePct, grossProfit, grossMarginPct };
   }, [timeRange, selectedStoreId, nonTrainingStoreIds, sales, filteredSales, totalSalesAmount, totalCOGS]);
 
-  // Executive attention center: only issues that need a decision today
-  const attentionItems = useMemo(() => {
-    const alerts: { id: string; severity: 'critical' | 'warning' | 'opportunity'; title: string; detail: string; action: string }[] = [];
-    const scopedInventory = inventory.filter(p => !p.isDisabled && (selectedStoreId === 'all' ? nonTrainingStoreIds.includes(p.storeId) : p.storeId === selectedStoreId));
-    const negative = scopedInventory.filter(p => p.stock < 0);
-    if (negative.length > 0) alerts.push({ id: 'negative-stock', severity: 'critical', title: `${negative.length} referencia(s) con stock negativo`, detail: 'Hay ventas o movimientos que dejaron existencias por debajo de cero.', action: 'Revisar inventario y kardex' });
-
-    if (executiveComparison.salesChangePct !== null && executiveComparison.salesChangePct <= -15) {
-      alerts.push({ id: 'sales-drop', severity: 'critical', title: `Ventas caen ${Math.abs(executiveComparison.salesChangePct).toFixed(1)}%`, detail: 'El periodo actual está por debajo del periodo anterior equivalente.', action: 'Revisar sedes y vendedores' });
-    } else if (executiveComparison.salesChangePct !== null && executiveComparison.salesChangePct <= -5) {
-      alerts.push({ id: 'sales-soft-drop', severity: 'warning', title: `Ventas bajan ${Math.abs(executiveComparison.salesChangePct).toFixed(1)}%`, detail: 'Hay una desaceleración comercial que conviene vigilar antes de que se profundice.', action: 'Revisar tendencia' });
-    }
-
-    const recentCutoff = new Date(); recentCutoff.setDate(recentCutoff.getDate() - 30);
-    const recentQtyByProduct: Record<string, number> = {};
-    sales.forEach(s => {
-      if (new Date(s.createdAt) < recentCutoff) return;
-      if (selectedStoreId !== 'all' && s.storeId !== selectedStoreId) return;
-      if (selectedStoreId === 'all' && !nonTrainingStoreIds.includes(s.storeId)) return;
-      s.items.forEach(item => { recentQtyByProduct[item.id] = (recentQtyByProduct[item.id] || 0) + (item.quantity || 0); });
-    });
-    const urgentStars = scopedInventory.filter(p => p.stock >= 0 && p.stock <= 3 && (recentQtyByProduct[p.id] || 0) >= 4).sort((a,b) => (recentQtyByProduct[b.id] || 0) - (recentQtyByProduct[a.id] || 0));
-    if (urgentStars.length > 0) alerts.push({ id: 'star-low-stock', severity: 'warning', title: `${urgentStars.length} producto(s) de buena rotación cerca de agotarse`, detail: `${urgentStars.slice(0,3).map(p => p.name).join(', ')}${urgentStars.length > 3 ? '…' : ''}`, action: 'Reponer o trasladar stock' });
-
-    const dead = scopedInventory.filter(p => p.stock > 0 && !sales.some(s => s.storeId === p.storeId && new Date(s.createdAt) >= recentCutoff && s.items.some(i => i.id === p.id)));
-    const trappedCapital = dead.reduce((sum,p) => sum + (p.stock * (p.cost || 0)), 0);
-    if (dead.length > 0) alerts.push({ id: 'dead-stock', severity: 'warning', title: `${dead.length} referencia(s) sin venta en 30 días`, detail: `Capital estimado inmovilizado: ${formatCOP(trappedCapital)}.`, action: 'Evaluar traslado, exhibición o promoción' });
-
-    // Detect simple cross-store transfer opportunities using SKU/name identity.
-    if (selectedStoreId === 'all') {
-      const groups: Record<string, { name: string; rows: { storeId: string; stock: number; sold: number }[] }> = {};
-      scopedInventory.forEach(p => {
-        const key = (p.sku || p.name || '').trim().toLowerCase(); if (!key) return;
-        if (!groups[key]) groups[key] = { name: p.name, rows: [] };
-        groups[key].rows.push({ storeId: p.storeId, stock: p.stock, sold: recentQtyByProduct[p.id] || 0 });
-      });
-      const opportunities = Object.values(groups).map(g => {
-        const need = [...g.rows].sort((a,b) => (b.sold - b.stock) - (a.sold - a.stock))[0];
-        const donor = [...g.rows].sort((a,b) => (b.stock - b.sold) - (a.stock - a.sold))[0];
-        return { ...g, need, donor };
-      }).filter(g => g.rows.length > 1 && g.need.storeId !== g.donor.storeId && g.need.sold >= 3 && g.need.stock <= 2 && g.donor.stock >= 4 && g.donor.sold < g.need.sold);
-      if (opportunities.length > 0) {
-        const op = opportunities[0]; const from = stores.find(s => s.id === op.donor.storeId)?.name || 'otra sede'; const to = stores.find(s => s.id === op.need.storeId)?.name || 'sede con demanda';
-        alerts.push({ id: 'transfer-opportunity', severity: 'opportunity', title: `Oportunidad de traslado: ${op.name}`, detail: `${from} tiene ${op.donor.stock} und.; ${to} tiene ${op.need.stock} und. y vendió ${op.need.sold} en 30 días.`, action: `Evaluar traslado ${from} → ${to}` });
-      }
-    }
-    return alerts.slice(0, 6);
-  }, [inventory, sales, stores, selectedStoreId, nonTrainingStoreIds, executiveComparison.salesChangePct]);
-
   // Seller performance: compare each seller against the equivalent previous period.
   const sellerPerformance = useMemo(() => {
     const now = new Date();
@@ -308,45 +287,91 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
 
   // Smart inventory engine: deterministic recommendations, never automatic movements.
   const smartInventoryRecommendations = useMemo(() => {
+    if (inventoryAnalysisMessage) return [];
     const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 30);
     const scopedStoreIds = selectedStoreId === 'all' ? nonTrainingStoreIds : [selectedStoreId];
-    const scopedInventory = inventory.filter(p => scopedStoreIds.includes(p.storeId) && !p.isDisabled);
-    const soldByProduct: Record<string, number> = {};
+    const scopedInventory = inventory.filter(p => nonTrainingStoreIds.includes(p.storeId) && !p.isDisabled);
+    const soldByProduct = new Map<string, Map<string, number>>();
     sales.forEach(s => {
       if (!scopedStoreIds.includes(s.storeId) || new Date(s.createdAt) < cutoff) return;
-      s.items.forEach(i => { soldByProduct[i.id] = (soldByProduct[i.id] || 0) + (i.quantity || 0); });
+      const storeSales = soldByProduct.get(s.storeId) ?? new Map<string, number>();
+      s.items.forEach(i => { storeSales.set(i.id, (storeSales.get(i.id) || 0) + (i.quantity || 0)); });
+      soldByProduct.set(s.storeId, storeSales);
     });
-    const groups: Record<string, { name: string; sku: string; rows: { product: Product; sold: number }[] }> = {};
+    const groups: Record<string, { name: string; rows: { product: Product; sold: number }[] }> = {};
     scopedInventory.forEach(p => {
-      const key = (p.sku || p.name || '').trim().toLowerCase(); if (!key) return;
-      if (!groups[key]) groups[key] = { name: p.name, sku: p.sku || '', rows: [] };
-      groups[key].rows.push({ product: p, sold: soldByProduct[p.id] || 0 });
+      const key = inventoryReference(p);
+      if (!key) return;
+      if (!groups[key]) groups[key] = { name: p.name, rows: [] };
+      groups[key].rows.push({ product: p, sold: soldByProduct.get(p.storeId)?.get(p.id) ?? 0 });
     });
     const recs: { id: string; type: 'buy'|'transfer'|'promote'; title: string; detail: string; impact: string }[] = [];
-    Object.entries(groups).forEach(([key,g]) => {
-      const totalStock = g.rows.reduce((n,r) => n + Math.max(0,r.product.stock),0);
-      const totalSold = g.rows.reduce((n,r) => n + r.sold,0);
-      if (g.rows.length > 1 && selectedStoreId === 'all') {
-        const need = [...g.rows].sort((a,b) => (b.sold-b.product.stock)-(a.sold-a.product.stock))[0];
-        const donor = [...g.rows].sort((a,b) => (b.product.stock-b.sold)-(a.product.stock-a.sold))[0];
-        if (need.product.storeId !== donor.product.storeId && need.sold >= 3 && need.product.stock <= 2 && donor.product.stock >= 4) {
-          const qty = Math.max(1, Math.min(donor.product.stock - 2, Math.max(1, Math.ceil(need.sold - need.product.stock))));
+    Object.entries(groups).forEach(([key, group]) => {
+      const rows = group.rows.filter(row => scopedStoreIds.includes(row.product.storeId));
+      const totalStock = rows.reduce((n,r) => n + Math.max(0,r.product.stock),0);
+      const totalSold = rows.reduce((n,r) => n + r.sold,0);
+      if (rows.length > 1 && selectedStoreId === 'all') {
+        const need = [...rows].sort((a,b) => (b.sold-b.product.stock)-(a.sold-a.product.stock))[0];
+        const donor = [...rows].sort((a,b) => (b.product.stock-b.sold)-(a.product.stock-a.sold))[0];
+        const transferableStock = donor.product.stock - Math.max(2, donor.sold);
+        if (need.product.storeId !== donor.product.storeId && need.sold >= 3 && need.product.stock >= 0 && need.product.stock <= 2 && donor.product.stock >= 4 && transferableStock > 0) {
+          const qty = Math.min(transferableStock, need.sold - need.product.stock);
           const from = stores.find(s=>s.id===donor.product.storeId)?.name || 'Sede origen'; const to = stores.find(s=>s.id===need.product.storeId)?.name || 'Sede destino';
-          recs.push({ id:`transfer-${key}`, type:'transfer', title:`Trasladar ${g.name}`, detail:`${qty} und. sugeridas: ${from} → ${to}. En 30 días: ${to} vendió ${need.sold} y tiene ${need.product.stock}; ${from} tiene ${donor.product.stock}.`, impact:'Evita comprar antes de aprovechar inventario existente.' });
+          recs.push({ id:`transfer-${key}`, type:'transfer', title:`Trasladar ${group.name}`, detail:`${qty} und. sugeridas: ${from} → ${to}. En 30 días: ${to} vendió ${need.sold} y tiene ${need.product.stock}; ${from} tiene ${donor.product.stock}.`, impact:'Evita comprar antes de aprovechar inventario existente.' });
           return;
         }
       }
       if (totalSold >= 4 && totalStock <= Math.max(2, Math.ceil(totalSold * 0.35))) {
+        const otherStoresWithStock = group.rows.filter(row => !scopedStoreIds.includes(row.product.storeId) && row.product.stock > 0);
+        if (otherStoresWithStock.length > 0) {
+          const otherStoreNames = stores.filter(store => otherStoresWithStock.some(row => row.product.storeId === store.id)).map(store => store.name);
+          recs.push({ id: `review-${key}`, type: 'transfer', title: `Revisar existencias para ${group.name}`, detail: `Hay existencias en ${otherStoreNames.join(', ')}. Consulta la rotación de esas sedes en Todas las Sedes antes de decidir una compra o un traslado.`, impact: 'Verifica cuántas unidades puede ceder cada sede.' });
+          return;
+        }
         const qty = Math.max(3, Math.ceil(totalSold * 1.5 - totalStock));
-        recs.push({ id:`buy-${key}`, type:'buy', title:`Reabastecer ${g.name}`, detail:`Vendió ${totalSold} und. en 30 días y quedan ${totalStock}. Compra sugerida: aprox. ${qty} und.`, impact:'Riesgo de perder ventas por agotamiento.' });
+        recs.push({ id:`buy-${key}`, type:'buy', title:`Reabastecer ${group.name}`, detail:`Vendió ${totalSold} und. en 30 días y quedan ${totalStock}. Compra sugerida: aprox. ${qty} und. Verifica bodega antes de comprar.`, impact:'Riesgo de perder ventas por agotamiento.' });
       } else if (totalStock >= 4 && totalSold === 0) {
-        const capital = g.rows.reduce((n,r)=>n + Math.max(0,r.product.stock)*(r.product.cost||0),0);
-        recs.push({ id:`promote-${key}`, type:'promote', title:`Mover ${g.name}`, detail:`${totalStock} und. sin ventas en 30 días. Capital estimado: ${formatCOP(capital)}.`, impact:'Revisar exhibición, contenido, precio o promoción antes de volver a comprar.' });
+        const capital = rows.reduce((n,r)=>n + Math.max(0,r.product.stock)*(r.product.cost||0),0);
+        recs.push({ id:`promote-${key}`, type:'promote', title:`Mover ${group.name}`, detail:`${totalStock} und. sin ventas en 30 días. Capital estimado: ${formatCOP(capital)}.`, impact:'Revisar exhibición, contenido, precio o promoción antes de volver a comprar.' });
       }
     });
     const order = { transfer:0, buy:1, promote:2 };
-    return recs.sort((a,b)=>order[a.type]-order[b.type]).slice(0,12);
-  }, [inventory, sales, stores, selectedStoreId, nonTrainingStoreIds]);
+    return recs.sort((a,b)=>order[a.type]-order[b.type]);
+  }, [inventory, sales, stores, selectedStoreId, nonTrainingStoreIds, inventoryAnalysisMessage]);
+
+  // Executive attention center: only issues that need a decision today
+  const attentionItems = useMemo(() => {
+    const alerts: { id: string; severity: 'critical' | 'warning' | 'opportunity'; title: string; detail: string; action: string }[] = [];
+    if (inventoryAnalysisMessage) return alerts;
+    const scopedInventory = inventory.filter(p => !p.isDisabled && (selectedStoreId === 'all' ? nonTrainingStoreIds.includes(p.storeId) : p.storeId === selectedStoreId));
+    const negative = scopedInventory.filter(p => p.stock < 0);
+    if (negative.length > 0) alerts.push({ id: 'negative-stock', severity: 'critical', title: `${negative.length} referencia(s) con stock negativo`, detail: 'Hay ventas o movimientos que dejaron existencias por debajo de cero.', action: 'Revisar inventario y kardex' });
+
+    if (executiveComparison.salesChangePct !== null && executiveComparison.salesChangePct <= -15) {
+      alerts.push({ id: 'sales-drop', severity: 'critical', title: `Ventas caen ${Math.abs(executiveComparison.salesChangePct).toFixed(1)}%`, detail: 'El periodo actual está por debajo del periodo anterior equivalente.', action: 'Revisar sedes y vendedores' });
+    } else if (executiveComparison.salesChangePct !== null && executiveComparison.salesChangePct <= -5) {
+      alerts.push({ id: 'sales-soft-drop', severity: 'warning', title: `Ventas bajan ${Math.abs(executiveComparison.salesChangePct).toFixed(1)}%`, detail: 'Hay una desaceleración comercial que conviene vigilar antes de que se profundice.', action: 'Revisar tendencia' });
+    }
+
+    const recentCutoff = new Date(); recentCutoff.setDate(recentCutoff.getDate() - 30);
+    const recentQtyByProduct: Record<string, number> = {};
+    sales.forEach(s => {
+      if (new Date(s.createdAt) < recentCutoff) return;
+      if (selectedStoreId !== 'all' && s.storeId !== selectedStoreId) return;
+      if (selectedStoreId === 'all' && !nonTrainingStoreIds.includes(s.storeId)) return;
+      s.items.forEach(item => { recentQtyByProduct[item.id] = (recentQtyByProduct[item.id] || 0) + (item.quantity || 0); });
+    });
+    const urgentStars = scopedInventory.filter(p => p.stock >= 0 && p.stock <= 3 && (recentQtyByProduct[p.id] || 0) >= 4).sort((a,b) => (recentQtyByProduct[b.id] || 0) - (recentQtyByProduct[a.id] || 0));
+    if (urgentStars.length > 0) alerts.push({ id: 'star-low-stock', severity: 'warning', title: `${urgentStars.length} producto(s) de buena rotación cerca de agotarse`, detail: `${urgentStars.slice(0,3).map(p => p.name).join(', ')}${urgentStars.length > 3 ? '…' : ''}`, action: 'Reponer o trasladar stock' });
+
+    const dead = scopedInventory.filter(p => p.stock > 0 && !sales.some(s => s.storeId === p.storeId && new Date(s.createdAt) >= recentCutoff && s.items.some(i => i.id === p.id)));
+    const trappedCapital = dead.reduce((sum,p) => sum + (p.stock * (p.cost || 0)), 0);
+    if (dead.length > 0) alerts.push({ id: 'dead-stock', severity: 'warning', title: `${dead.length} referencia(s) sin venta en 30 días`, detail: `Capital estimado inmovilizado: ${formatCOP(trappedCapital)}.`, action: 'Evaluar traslado, exhibición o promoción' });
+
+    const transfer = smartInventoryRecommendations.find(item => item.id.startsWith('transfer-'));
+    if (transfer) alerts.push({ id: 'transfer-opportunity', severity: 'opportunity', title: transfer.title, detail: transfer.detail, action: 'Evaluar traslado' });
+    return alerts.slice(0, 6);
+  }, [inventory, sales, selectedStoreId, nonTrainingStoreIds, executiveComparison.salesChangePct, inventoryAnalysisMessage, smartInventoryRecommendations]);
 
   // Store-wise performance
   const storePerformance = useMemo(() => {
@@ -706,6 +731,12 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
     const aggregateStock = inventory
       .filter(p => targetStoreIds.includes(p.storeId) && (p.sku === compareSku || p.name === compareProductName))
       .reduce((sum, p) => sum + p.stock, 0);
+    const reference = inventory.find(product => !product.isDisabled && targetStoreIds.includes(product.storeId) &&
+      (compareSku && compareSku !== 'N/A' ? product.sku?.trim().toLowerCase() === compareSku.trim().toLowerCase() : product.name === compareProductName));
+    const referenceKey = reference ? inventoryReference(reference) : '';
+    const alternativeStock = !!referenceKey && inventory.some(p => !p.isDisabled && p.stock > 0 &&
+      nonTrainingStoreIds.includes(p.storeId) && !targetStoreIds.includes(p.storeId) && inventoryReference(p) === referenceKey);
+    const transferable = referenceKey && smartInventoryRecommendations.find(r => r.id === `transfer-${referenceKey}`);
 
     let supplyRec = {
       type: 'healthy',
@@ -714,7 +745,16 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
       color: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
     };
 
-    if (recentUnitsSold > 0 && aggregateStock < recentUnitsSold) {
+    if (transferable) {
+      supplyRec = { type: 'transfer', title: transferable.title, message: transferable.detail, color: 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300' };
+    } else if (recentUnitsSold > 0 && aggregateStock < recentUnitsSold && alternativeStock) {
+      supplyRec = {
+        type: 'review',
+        title: 'Revisar existencias en otras sedes',
+        message: 'Hay existencias en otras sedes autorizadas. Consulta la rotación en Todas las Sedes antes de decidir una compra o un traslado.',
+        color: 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300'
+      };
+    } else if (recentUnitsSold > 0 && aggregateStock < recentUnitsSold) {
       const recommendedQty = Math.max(Math.round(recentUnitsSold * 2 - aggregateStock), 5);
       supplyRec = {
         type: 'warning',
@@ -743,7 +783,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
       aggregateStock,
       supplyRec
     };
-  }, [compareSku, compareProductName, sales, inventory, purchases, selectedStoreId, nonTrainingStoreIds, stores, nonTrainingStores]);
+  }, [compareSku, compareProductName, sales, inventory, purchases, selectedStoreId, nonTrainingStoreIds, stores, nonTrainingStores, smartInventoryRecommendations]);
 
   // ENERGY CORRELATION WITH ACTUAL SALES
   const energyCorrelation = useMemo(() => {
@@ -783,30 +823,23 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
     };
   }, [filteredCeoNotes, sales]);
 
-  // SLOW SELLING PRODUCTS (Sort deadstock or low rotation items)
   const slowProducts = useMemo(() => {
-    const activeInv = inventory.filter(p => !p.isDisabled && (selectedStoreId === 'all' ? nonTrainingStoreIds.includes(p.storeId) : p.storeId === selectedStoreId));
-    
-    const productSalesMap: Record<string, number> = {};
+    if (inventoryAnalysisMessage) return [];
+    const productsWithSales = new Set<string>();
     filteredSales.forEach(sale => {
       sale.items.forEach(item => {
-        productSalesMap[item.id] = (productSalesMap[item.id] || 0) + item.quantity;
+        if (item.quantity > 0) productsWithSales.add(JSON.stringify([sale.storeId, item.id]));
       });
     });
 
-    return activeInv
-      .map(p => ({
-        product: p,
-        salesCount: productSalesMap[p.id] || 0,
-        value: p.stock * p.cost
-      }))
-      .filter(item => item.product.stock > 0)
-      .sort((a, b) => {
-        if (a.salesCount !== b.salesCount) return a.salesCount - b.salesCount;
-        return b.value - a.value; // Prefer higher value stuck in stock
-      })
+    return inventory
+      .filter(p => !p.isDisabled && p.stock > 0 &&
+        (selectedStoreId === 'all' ? nonTrainingStoreIds.includes(p.storeId) : p.storeId === selectedStoreId) &&
+        !productsWithSales.has(JSON.stringify([p.storeId, p.id])))
+      .map(product => ({ product, value: product.stock * product.cost }))
+      .sort((a, b) => b.value - a.value)
       .slice(0, 15);
-  }, [inventory, filteredSales, selectedStoreId, nonTrainingStoreIds]);
+  }, [inventory, filteredSales, selectedStoreId, nonTrainingStoreIds, inventoryAnalysisMessage]);
 
   // Layaways overview
   const layawaysOverview = useMemo(() => {
@@ -833,6 +866,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
 
   // Insights run only on request, using the current selected scope.
   const fetchInsights = async () => {
+      if (inventoryAnalysisMessage) return;
       const isCurrent = beginInsights();
       setIsInsightsLoading(true);
       try {
@@ -868,7 +902,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
   // Chat Submission handler
   const handleSendChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim() || isAiLoading) return;
+    if (!chatInput.trim() || isAiLoading || inventoryAnalysisMessage) return;
     const isCurrent = beginChat();
 
     const userMsg = chatInput.trim();
@@ -947,7 +981,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
               <option key={store.id} value={store.id} className="bg-slate-900 text-white font-bold">{store.name}</option>
             ))}
           </select>
-          <button onClick={fetchInsights} disabled={isInsightsLoading} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold disabled:opacity-50">
+          <button onClick={fetchInsights} disabled={isInsightsLoading || !!inventoryAnalysisMessage} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold disabled:opacity-50">
             {isInsightsLoading ? 'Analizando...' : 'Generar sugerencias IA'}
           </button>
 
@@ -1034,13 +1068,13 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
                       <span className="text-[10px] font-black text-emerald-500 uppercase tracking-widest">Ventas Totales</span>
-                      <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-3">{formatCOP(totalSalesAmount)}</h3>
+                      <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-3">{salesMessage ? '—' : formatCOP(totalSalesAmount)}</h3>
                       <p className="text-[10px] text-slate-400 mt-2">Ingresos por ventas de ropa</p>
                     </div>
 
                     <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between">
                       <span className="text-[10px] font-black text-indigo-500 uppercase tracking-widest">Costo Mercancía (COGS)</span>
-                      <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-3">{formatCOP(totalCOGS)}</h3>
+                      <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-3">{salesMessage ? '—' : formatCOP(totalCOGS)}</h3>
                       <p className="text-[10px] text-slate-400 mt-2">Inversión en prendas vendidas</p>
                     </div>
 
@@ -1051,13 +1085,13 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                     </div>
 
                     <div className={`p-5 rounded-3xl border shadow-md flex flex-col justify-between ${
-                      netProfit >= 0 
+                      salesMessage || netProfit >= 0
                         ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-500/20' 
                         : 'bg-red-50 dark:bg-red-950/20 border-red-500/20'
                     }`}>
                       <span className="text-[10px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-widest">Resultado Operativo Est.</span>
                       <h3 className={`text-2xl font-black mt-3 ${netProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
-                        {formatCOP(netProfit)}
+                        {salesMessage ? '—' : formatCOP(netProfit)}
                       </h3>
                       <p className="text-[10px] text-slate-400 mt-2">Ventas − COGS − gastos registrados</p>
                     </div>
@@ -1067,9 +1101,9 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                   <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
                     <div className="flex items-center justify-between gap-3 mb-4">
                       <div><h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-white">Requiere tu atención hoy</h4><p className="text-[10px] text-slate-400 mt-1">Alertas priorizadas que necesitan revisión o una decisión.</p></div>
-                      <span className={`text-xs font-black px-3 py-1.5 rounded-full ${attentionItems.length ? 'bg-amber-50 text-amber-600 dark:bg-amber-950/30 dark:text-amber-400' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30 dark:text-emerald-400'}`}>{attentionItems.length ? `${attentionItems.length} pendiente(s)` : 'Todo en orden'}</span>
+                      <span className={`text-xs font-black px-3 py-1.5 rounded-full ${attentionItems.length ? 'bg-amber-50 text-amber-600 dark:bg-amber-950/30 dark:text-amber-400' : 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30 dark:text-emerald-400'}`}>{inventoryAnalysisMessage ? '—' : attentionItems.length ? `${attentionItems.length} pendiente(s)` : 'Todo en orden'}</span>
                     </div>
-                    {attentionItems.length === 0 ? <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 p-4 text-sm font-bold text-emerald-700 dark:text-emerald-400">✓ No se detectaron alertas prioritarias con las reglas actuales.</div> : <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{attentionItems.map(item => <div key={item.id} className={`rounded-2xl border p-4 ${item.severity === 'critical' ? 'border-red-200 bg-red-50/70 dark:border-red-900 dark:bg-red-950/20' : item.severity === 'warning' ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/20' : 'border-indigo-200 bg-indigo-50/70 dark:border-indigo-900 dark:bg-indigo-950/20'}`}><div className="flex items-start gap-3"><span className="text-lg">{item.severity === 'critical' ? '🔴' : item.severity === 'warning' ? '🟠' : '💡'}</span><div><p className="text-sm font-black text-slate-800 dark:text-white">{item.title}</p><p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{item.detail}</p><p className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mt-3">→ {item.action}</p></div></div></div>)}</div>}
+                    {inventoryAnalysisMessage ? <DataNotice message={inventoryAnalysisMessage} /> : attentionItems.length === 0 ? <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 p-4 text-sm font-bold text-emerald-700 dark:text-emerald-400">✓ No se detectaron alertas prioritarias con las reglas actuales.</div> : <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{attentionItems.map(item => <div key={item.id} className={`rounded-2xl border p-4 ${item.severity === 'critical' ? 'border-red-200 bg-red-50/70 dark:border-red-900 dark:bg-red-950/20' : item.severity === 'warning' ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/20' : 'border-indigo-200 bg-indigo-50/70 dark:border-indigo-900 dark:bg-indigo-950/20'}`}><div className="flex items-start gap-3"><span className="text-lg">{item.severity === 'critical' ? '🔴' : item.severity === 'warning' ? '🟠' : '💡'}</span><div><p className="text-sm font-black text-slate-800 dark:text-white">{item.title}</p><p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{item.detail}</p><p className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 mt-3">→ {item.action}</p></div></div></div>)}</div>}
                   </div>
 
                   {/* Executive commercial pulse */}
@@ -1079,13 +1113,13 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         <h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-white">Pulso Ejecutivo</h4>
                         <p className="text-[10px] text-slate-400 mt-1">Compara el periodo actual con el periodo anterior equivalente.</p>
                       </div>
-                      {executiveComparison.salesChangePct !== null && (
+                      {!salesMessage && executiveComparison.salesChangePct !== null && (
                         <span className={`text-xs font-black px-3 py-1.5 rounded-full ${executiveComparison.salesChangePct >= 0 ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-red-50 text-red-600 dark:bg-red-950/30 dark:text-red-400'}`}>
                           {executiveComparison.salesChangePct >= 0 ? '▲' : '▼'} {Math.abs(executiveComparison.salesChangePct).toFixed(1)}% ventas
                         </span>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                    {salesMessage ? <DataNotice message={salesMessage} /> : <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                       <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl">
                         <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">Prendas vendidas</p>
                         <p className="text-xl font-black text-slate-900 dark:text-white mt-2">{executiveComparison.currentUnits}</p>
@@ -1112,12 +1146,13 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         <p className="text-[9px] text-slate-400 mt-1">{formatCOP(executiveComparison.grossProfit)}</p>
                       </div>
                     </div>
+                    }
                   </div>
 
                   {/* Smart inventory recommendations */}
                   <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <div className="flex items-center justify-between gap-3 mb-4"><div><h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-white">Inventario Inteligente</h4><p className="text-[10px] text-slate-400 mt-1">Recomendaciones calculadas con ventas y existencias de los últimos 30 días. No ejecutan movimientos automáticamente.</p></div><span className="text-[10px] font-black px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/30 dark:text-indigo-400">{smartInventoryRecommendations.length} recomendación(es)</span></div>
-                    {smartInventoryRecommendations.length === 0 ? <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 p-4 text-sm font-bold text-emerald-700 dark:text-emerald-400">✓ No se detectaron acciones urgentes de inventario con las reglas actuales.</div> : <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{smartInventoryRecommendations.map(r => <div key={r.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4"><div className="flex gap-3"><span className="text-xl">{r.type==='transfer'?'🔄':r.type==='buy'?'📦':'🏷️'}</span><div><p className="text-sm font-black text-slate-900 dark:text-white">{r.title}</p><p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{r.detail}</p><p className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 mt-2">{r.impact}</p></div></div></div>)}</div>}
+                    <div className="flex items-center justify-between gap-3 mb-4"><div><h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-white">Inventario Inteligente</h4><p className="text-[10px] text-slate-400 mt-1">Calculado con ventas de los últimos 30 días y existencias actuales en tienda, sin bodega. No ejecutan movimientos automáticamente.</p></div><span className="text-[10px] font-black px-3 py-1.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-950/30 dark:text-indigo-400">{inventoryAnalysisMessage ? '—' : `${Math.min(smartInventoryRecommendations.length, 12)} recomendación(es)`}</span></div>
+                    {inventoryAnalysisMessage ? <DataNotice message={inventoryAnalysisMessage} /> : smartInventoryRecommendations.length === 0 ? <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/20 p-4 text-sm font-bold text-emerald-700 dark:text-emerald-400">✓ No se detectaron acciones urgentes de inventario con las reglas actuales.</div> : <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{smartInventoryRecommendations.slice(0, 12).map(r => <div key={r.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4"><div className="flex gap-3"><span className="text-xl">{r.type==='transfer'?'🔄':r.type==='buy'?'📦':'🏷️'}</span><div><p className="text-sm font-black text-slate-900 dark:text-white">{r.title}</p><p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{r.detail}</p><p className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 mt-2">{r.impact}</p></div></div></div>)}</div>}
                   </div>
 
                   {/* Seller commercial performance */}
@@ -1126,7 +1161,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                       <h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-white">Desempeño de Vendedoras</h4>
                       <p className="text-[10px] text-slate-400 mt-1">Ventas, prendas, facturas y ticket promedio del periodo seleccionado frente al periodo anterior equivalente.</p>
                     </div>
-                    {sellerPerformance.length === 0 ? <p className="text-xs text-slate-400">No hay ventas de vendedoras para este periodo.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {salesMessage ? <DataNotice message={salesMessage} /> : sellerPerformance.length === 0 ? <p className="text-xs text-slate-400">No hay ventas de vendedoras para este periodo.</p> : <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                       {sellerPerformance.map(seller => <div key={seller.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 p-4 bg-slate-50/60 dark:bg-slate-800/40">
                         <div className="flex items-start justify-between gap-2"><div><p className="text-sm font-black text-slate-900 dark:text-white">{seller.name}</p><p className="text-[9px] uppercase font-bold text-slate-400 mt-0.5">{seller.storeName}</p></div>{seller.changePct !== null && <span className={`text-[10px] font-black px-2 py-1 rounded-full ${seller.changePct >= 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400'}`}>{seller.changePct >= 0 ? '▲' : '▼'} {Math.abs(seller.changePct).toFixed(1)}%</span>}</div>
                         <p className="text-xl font-black text-slate-900 dark:text-white mt-3">{formatCOP(seller.salesAmount)}</p>
@@ -1137,7 +1172,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                   </div>
 
                   {/* Pro-active AI Advisor Banner */}
-                  {proactiveInsights && (
+                  {!inventoryAnalysisMessage && proactiveInsights && (
                     <div className="bg-gradient-to-br from-indigo-900/40 to-slate-900 border border-indigo-500/30 p-5 rounded-3xl text-white flex gap-4 items-start shadow-lg">
                       <div className="p-2.5 bg-indigo-500/20 border border-indigo-500/30 text-indigo-400 rounded-xl flex-shrink-0">
                         <SparklesIcon className="w-5 h-5" />
@@ -1152,9 +1187,10 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                   {/* Store Comparison Visual Bars */}
                   <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
                     <h4 className="text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider mb-5">Rendimiento por Sede</h4>
-                    <div className="space-y-5">
+                    {salesMessage ? <DataNotice message={salesMessage} /> : <div className="space-y-5">
                       {storePerformance.map(store => {
-                        const maxSales = Math.max(...storePerformance.map(s => s.sales), 1);
+                        const salesReady = salesStatusFor(store.id) === 'ready';
+                        const maxSales = Math.max(...storePerformance.filter(s => salesStatusFor(s.id) === 'ready').map(s => s.sales), 1);
                         const widthPct = Math.min((store.sales / maxSales) * 100, 100);
                         return (
                           <div key={store.id} className="space-y-2">
@@ -1164,23 +1200,23 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                                 {store.name}
                               </span>
                               <div className="space-x-3 text-[11px]">
-                                <span className="text-slate-400">Ventas: <strong className="text-slate-800 dark:text-white">{formatCOP(store.sales)}</strong></span>
-                                <span className="text-slate-400">Gastos: <strong className="text-red-500">{formatCOP(store.expenses)}</strong></span>
+                                <span className="text-slate-400">Ventas: <strong className="text-slate-800 dark:text-white">{salesReady ? formatCOP(store.sales) : '—'}</strong></span>
+                                <span className="text-slate-400">Gastos: <strong className="text-red-500">{targetStoreIds.includes(store.id) ? formatCOP(store.expenses) : '—'}</strong></span>
                                 <span className={store.profit >= 0 ? 'text-emerald-500' : 'text-red-500'}>
-                                  Utilidad: <strong>{formatCOP(store.profit)}</strong>
+                                  Utilidad: <strong>{salesReady ? formatCOP(store.profit) : '—'}</strong>
                                 </span>
                               </div>
                             </div>
-                            <div className="w-full h-3.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                            {salesReady && <div className="w-full h-3.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                               <div 
                                 className="h-full rounded-full transition-all duration-500" 
                                 style={{ width: `${widthPct}%`, backgroundColor: store.color }}
                               ></div>
-                            </div>
+                            </div>}
                           </div>
                         );
                       })}
-                    </div>
+                    </div>}
                   </div>
                 </div>
               )}
@@ -1189,7 +1225,8 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
               {activeTab === 'product_performance' && (
                 <div className="space-y-6">
                   {/* Sede Comparison Detail Card */}
-                  {siblingComparisonData && (
+                  {siblingComparisonData && inventoryAnalysisMessage && <DataNotice message={inventoryAnalysisMessage} />}
+                  {siblingComparisonData && !inventoryAnalysisMessage && (
                     <div className="bg-gradient-to-br from-indigo-900/90 to-slate-900 border border-indigo-500/30 p-6 rounded-[2rem] text-white shadow-xl relative overflow-hidden">
                       <div className="absolute top-4 right-4">
                         <button 
@@ -1204,7 +1241,8 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         <h3 className="text-xl font-black mt-1">
                           {compareProductName} {compareSku && <span className="font-mono text-sm text-indigo-400">({compareSku})</span>}
                         </h3>
-                        <p className="text-xs text-indigo-200 mt-1">Desglose de existencias y rotación real en las tres sedes del negocio.</p>
+                        <p className="text-xs text-indigo-200 mt-1">Desglose de existencias y rotación en las sedes autorizadas.</p>
+                        {selectedStoreId !== 'all' && <p className="text-xs text-indigo-200 mt-1">Selecciona Todas las Sedes para comparar las ventas de cada sede.</p>}
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1232,17 +1270,17 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                                   </div>
                                   <div className="flex justify-between text-xs border-t border-white/5 pt-2">
                                     <span className="text-slate-400">Vendidos {timeRange === 'today' ? 'hoy' : timeRange === 'week' ? 'esta semana' : timeRange === 'month' ? 'este mes' : 'este año'}:</span>
-                                    <span className="font-black text-indigo-300">{item.qtySold}</span>
+                                    <span className="font-black text-indigo-300">{salesStatusFor(item.storeId) === 'ready' ? item.qtySold : '—'}</span>
                                   </div>
                                   <div className="flex justify-between text-xs">
                                     <span className="text-slate-400">Ingreso:</span>
-                                    <span className="font-black text-emerald-400">{formatCOP(item.rev)}</span>
+                                    <span className="font-black text-emerald-400">{salesStatusFor(item.storeId) === 'ready' ? formatCOP(item.rev) : '—'}</span>
                                   </div>
                                 </div>
                               )}
                             </div>
                             
-                            {item.exists && (
+                            {item.exists && salesStatusFor(item.storeId) === 'ready' && (
                               <div className="mt-4">
                                 <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
                                   <div 
@@ -1350,7 +1388,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                                     iconType="circle" 
                                     wrapperStyle={{ fontSize: '10px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#fff' }} 
                                   />
-                                  {nonTrainingStores.map((store) => (
+                                  {nonTrainingStores.filter(store => targetStoreIds.includes(store.id) && salesStatusFor(store.id) === 'ready').map((store) => (
                                     <Bar 
                                       key={store.id} 
                                       name={store.name} 
@@ -1414,7 +1452,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                       </div>
                     </div>
 
-                    {filteredGroupedPerformance.length === 0 ? (
+                    {inventoryAnalysisMessage ? <DataNotice message={inventoryAnalysisMessage} /> : filteredGroupedPerformance.length === 0 ? (
                       <p className="p-8 text-slate-400 text-center text-xs font-bold">No se encontraron productos con los filtros seleccionados.</p>
                     ) : (
                       <div className="overflow-x-auto">
@@ -1434,7 +1472,9 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                            {filteredGroupedPerformance.map(item => (
+                            {filteredGroupedPerformance.map(item => {
+                              const displayedStock = selectedStoreId === 'all' ? item.totalStock : item.storesBreakdown[selectedStoreId]?.stock ?? 0;
+                              return (
                               <tr key={item.sku} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 text-slate-700 dark:text-slate-300 transition-colors">
                                 <td className="py-2.5 px-3 font-mono font-bold text-[11px] text-slate-400">{item.sku}</td>
                                 <td className="py-2.5 px-3">
@@ -1447,7 +1487,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                                         const hasProductInStore = item.storesBreakdown[store.id] !== undefined || inventory.some(p => p.storeId === store.id && ((item.sku && item.sku !== 'N/A' && p.sku && p.sku.trim().toLowerCase() === item.sku.trim().toLowerCase()) || (item.name && p.name && p.name.trim().toLowerCase() === item.name.trim().toLowerCase())));
                                         if (!hasProductInStore) return 'none';
                                         if (b.qtySold > 0) return 'performing';
-                                        if (b.stock > 3) return 'stagnant';
+                                        if (b.stock > 3 && salesStatusFor(store.id) === 'ready') return 'stagnant';
                                         return 'inactive';
                                       });
                                       const hasDisparity = storeStatuses.includes('performing') && storeStatuses.includes('stagnant');
@@ -1460,8 +1500,8 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                                   </div>
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-bold">
-                                  <span className={`inline-block px-2 py-0.5 rounded-md text-xs ${item.totalStock < 0 ? 'bg-red-500/10 text-red-500 font-black' : item.totalStock <= 3 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 font-black' : 'text-slate-800 dark:text-slate-200 font-black'}`}>
-                                    {item.totalStock}
+                                  <span className={`inline-block px-2 py-0.5 rounded-md text-xs ${displayedStock < 0 ? 'bg-red-500/10 text-red-500 font-black' : displayedStock <= 3 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 font-black' : 'text-slate-800 dark:text-slate-200 font-black'}`}>
+                                    {displayedStock}
                                   </span>
                                 </td>
                                 {selectedStoreId === 'all' && (
@@ -1534,7 +1574,8 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                                   </button>
                                 </td>
                               </tr>
-                            ))}
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -1550,7 +1591,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                     <span className="text-[10px] font-black uppercase tracking-widest bg-white/20 py-0.5 px-2 rounded-full">Liquidación Estratégica</span>
                     <h3 className="text-xl font-black mt-2">Liberar Capital Estancado</h3>
                     <p className="text-xs text-amber-50 mt-1.5 leading-relaxed">
-                      La siguiente lista muestra las prendas que tienen existencias físicas pero no registran ventas significativas en el periodo seleccionado. 
+                      La lista muestra prendas con existencias positivas y ninguna venta en el periodo seleccionado, evaluadas por sede.
                       Aplica un descuento (Markdown) o trasládalas a otra sede para recuperar liquidez (Cash Flow).
                     </p>
                   </div>
@@ -1559,7 +1600,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                     <div className="px-6 py-4 border-b dark:border-slate-800">
                       <h4 className="text-xs font-black uppercase tracking-widest text-slate-700 dark:text-white">Productos Lentos de Alta Inversión</h4>
                     </div>
-                    {slowProducts.length === 0 ? (
+                    {inventoryAnalysisMessage ? <DataNotice message={inventoryAnalysisMessage} /> : slowProducts.length === 0 ? (
                       <p className="p-8 text-slate-400 text-center text-xs font-bold">No hay productos estancados en el inventario actual.</p>
                     ) : (
                       <div className="overflow-x-auto">
@@ -1575,12 +1616,12 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {slowProducts.map(({ product, salesCount, value }) => (
+                            {slowProducts.map(({ product, value }) => (
                               <tr key={product.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300">
                                 <td className="p-4 font-mono font-bold text-slate-400">{product.sku}</td>
                                 <td className="p-4">
                                   <p className="font-bold">{product.name}</p>
-                                  <p className="text-[10px] text-slate-400">Ventas periodo: {salesCount}u</p>
+                                  <p className="text-[10px] text-slate-400">Ventas en el periodo: 0 u</p>
                                 </td>
                                 <td className="p-4 font-bold uppercase tracking-wider text-[10px] text-slate-400">{stores.find(s => s.id === product.storeId)?.name}</td>
                                 <td className="p-4 text-right font-bold text-slate-800 dark:text-white">{product.stock}</td>
@@ -1599,6 +1640,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
               {/* PANTALLA 4: INFORMACIÓN DE LA TIENDA (ENERGÍA Y COMENTARIOS FUSIONADA) */}
               {activeTab === 'store_info' && (
                 <div className="space-y-6">
+                  {salesMessage && <DataNotice message={salesMessage} />}
                   {/* Energy & Customer Q&A correlation analysis block */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="bg-emerald-50 dark:bg-emerald-950/20 p-5 rounded-3xl border border-emerald-500/10 flex flex-col justify-between">
@@ -1609,7 +1651,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         </div>
                         <h4 className="text-xs font-bold text-slate-400 mt-2">Ventas promedio por tienda</h4>
                         <h3 className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                          {formatCOP(energyCorrelation.green)}
+                          {salesMessage ? '—' : formatCOP(energyCorrelation.green)}
                         </h3>
                       </div>
                       <p className="text-[9px] text-slate-400 mt-3 font-bold uppercase tracking-wider">
@@ -1625,7 +1667,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         </div>
                         <h4 className="text-xs font-bold text-slate-400 mt-2">Ventas promedio por tienda</h4>
                         <h3 className="text-xl font-black text-amber-600 dark:text-amber-400 mt-1">
-                          {formatCOP(energyCorrelation.yellow)}
+                          {salesMessage ? '—' : formatCOP(energyCorrelation.yellow)}
                         </h3>
                       </div>
                       <p className="text-[9px] text-slate-400 mt-3 font-bold uppercase tracking-wider">
@@ -1641,7 +1683,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         </div>
                         <h4 className="text-xs font-bold text-slate-400 mt-2">Ventas promedio por tienda</h4>
                         <h3 className="text-xl font-black text-red-600 dark:text-red-400 mt-1">
-                          {formatCOP(energyCorrelation.red)}
+                          {salesMessage ? '—' : formatCOP(energyCorrelation.red)}
                         </h3>
                       </div>
                       <p className="text-[9px] text-slate-400 mt-3 font-bold uppercase tracking-wider">
@@ -1717,7 +1759,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                         <span className="text-lg">🤖</span>
                       </div>
                       <p className="text-xs mt-3 leading-relaxed text-indigo-100 font-medium">
-                        {isInsightsLoading ? 'Pensando y cruzando existencias...' : proactiveInsights}
+                        {inventoryAnalysisMessage || (isInsightsLoading ? 'Pensando y cruzando existencias...' : proactiveInsights)}
                       </p>
                     </div>
 
@@ -1820,11 +1862,11 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
                           onChange={(e) => setChatInput(e.target.value)}
                           placeholder="Pregúntame sobre tus ventas, estrellas, stock..."
                           className="flex-grow bg-white/5 border border-white/10 rounded-xl py-3 px-4 text-xs font-bold text-white placeholder-slate-500 outline-none focus:ring-1 focus:ring-indigo-500"
-                          disabled={isAiLoading}
+                          disabled={isAiLoading || !!inventoryAnalysisMessage}
                         />
                         <button
                           type="submit"
-                          disabled={isAiLoading || !chatInput.trim()}
+                          disabled={isAiLoading || !chatInput.trim() || !!inventoryAnalysisMessage}
                           className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs uppercase p-3 rounded-xl transition-all shadow-md active:scale-95 disabled:opacity-50"
                         >
                           Enviar

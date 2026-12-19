@@ -1,5 +1,9 @@
 # Vestika POS — Estado operativo y decisiones
 
+## 2026-12-19 — CEO Center 1.1.233 en staging
+
+Se integraron los cuatro cambios de main conservando los controles de seguridad y los borradores de staging. Al activar CEO Center, el administrador usa el mismo catálogo por sede que Compras. La suscripción de ventas informa el estado por sede sin una consulta adicional. Los filtros locales no cambian la suscripción. Cambiar de sede puede leer el historial de la sede seleccionada. La información de caché pendiente de confirmación no habilita recomendaciones. En una sola sede se advierte si hay stock alterno. El cálculo de traslado requiere la vista consolidada. No se incluyen unidades de bodega en el stock de piso. Ventas lentas ordena por costo de las existencias sin ventas positivas en el período, con un máximo de 15 referencias.
+
 **Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
 
 ## Catálogo móvil del POS — 1.1.232
