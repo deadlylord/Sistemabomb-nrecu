@@ -186,8 +186,8 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
             <div className="space-y-3">
               {cartItems.map(item => (
                 <div key={item.id} className="flex items-center justify-between bg-slate-100 dark:bg-slate-800/80 p-2 rounded-lg">
-                  <div className="flex-1 mr-2">
-                    <p className="font-bold text-sm text-slate-800 dark:text-slate-200 truncate w-full">{item.name}</p>
+                  <div className="min-w-0 flex-1 mr-2">
+                    <p title={item.name} className="font-bold text-sm text-slate-800 dark:text-slate-200 line-clamp-2 break-words w-full">{item.name}</p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 truncate w-full">{item.supplier || 'N/A'}</p>
                     {editingItemId === item.id ? (
                         <input
@@ -197,12 +197,12 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
                             onChange={(e) => setEditedPrice(e.target.value)}
                             onBlur={() => handlePriceBlur(item.id)}
                             onKeyDown={(e) => handlePriceKeyDown(e, item.id)}
-                            className="w-24 bg-slate-200 dark:bg-slate-700 text-accent text-sm p-1 rounded outline-none ring-2 ring-accent"
+                            className="w-24 max-w-full bg-slate-200 dark:bg-slate-700 text-accent text-sm p-1 rounded outline-none ring-2 ring-accent"
                             autoFocus
                         />
                     ) : (
                     <div className="flex flex-col items-start">
-                        <div className="flex items-baseline gap-2">
+                        <div className="flex flex-wrap items-baseline gap-x-2">
                             {item.price === 0 ? (
                                 <span className="text-[10px] bg-accent text-white px-2 py-0.5 rounded-full font-black uppercase tracking-tighter">Obsequio</span>
                             ) : (
@@ -220,12 +220,12 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
                     </div>
                     )}
                   </div>
-                  <div className="flex items-center space-x-1.5">
+                  <div className="flex shrink-0 items-center space-x-1.5">
                     <button onClick={() => onUpdateQuantity(item.id, item.quantity - 1)} className="p-1 rounded-full bg-slate-200 dark:bg-slate-700 hover:bg-accent text-slate-800 dark:text-slate-200 hover:text-white"><MinusIcon /></button>
                     <span className="w-6 text-center font-bold text-sm">{item.quantity}</span>
                     <button onClick={() => onUpdateQuantity(item.id, item.quantity + 1)} className="p-1 rounded-full bg-slate-200 dark:bg-slate-700 hover:bg-accent text-slate-800 dark:text-slate-200 hover:text-white"><PlusIcon /></button>
                   </div>
-                  <button onClick={() => onRemoveFromCart(item.id)} className="ml-2 text-slate-500 dark:text-slate-400 hover:text-red-500">
+                  <button onClick={() => onRemoveFromCart(item.id)} className="ml-2 shrink-0 text-slate-500 dark:text-slate-400 hover:text-red-500">
                     <TrashIcon />
                   </button>
                 </div>

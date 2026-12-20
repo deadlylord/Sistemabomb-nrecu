@@ -1,5 +1,9 @@
 # Vestika POS — Estado operativo y decisiones
 
+## 2026-12-20 — Hotfix carrito POS 1.1.234
+
+El nombre de la prenda admite dos líneas, el nombre del proveedor queda truncado dentro del ancho disponible y los controles de cantidad y eliminación conservan su ancho. El precio puede acomodarse en varias líneas y su editor se limita al ancho disponible. Sin cambios de cálculo, permisos o Firebase. Prueba de regresión estructural y análisis sintáctico aprobados; validación visual autenticada pendiente.
+
 **Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
 
 ## Catálogo móvil del POS — 1.1.232
