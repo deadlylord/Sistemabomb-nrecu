@@ -8,7 +8,7 @@ import {
   ClipboardListIcon, ChartPieIcon, ContactIcon, SettingsIcon, DollarIcon, ShieldCheckIcon, 
   SwapIcon, BuildingStorefrontIcon, DashboardIcon, AlertTriangleIcon, MenuIcon, CrossIcon, 
   LogoutIcon, ChevronDownIcon, SparklesIcon, ShoppingCartIcon, PackageIcon, CheckIcon,
-  ChevronLeftIcon, ChevronRightIcon, TagIcon
+  TagIcon
 } from './Icons';
 import { APP_VERSIONS } from '../constants';
 import { warehouseEnabled } from '../services/warehouse';
@@ -438,47 +438,61 @@ const Header: React.FC<HeaderProps> = ({
         )}
       </nav>
 
-      {/* Responsive Desktop Sidebar */}
-      <aside className={`hidden lg:flex flex-col fixed left-0 top-16 bottom-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30 overflow-y-auto transition-all duration-300 py-3 space-y-4 scrollbar-thin ${isDesktopSidebarCollapsed ? 'w-20 px-2' : 'w-60 px-3'}`}>
-        <button onClick={toggleDesktopSidebar} className="sticky top-0 z-10 self-end mb-1 p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-accent transition-all" title={isDesktopSidebarCollapsed ? 'Expandir menú' : 'Contraer menú'}>
-          {isDesktopSidebarCollapsed ? <ChevronRightIcon className="w-4 h-4" /> : <ChevronLeftIcon className="w-4 h-4" />}
+      {/* Desktop sidebar: temporary hover does not resize the main content. */}
+      <aside aria-label="Menú lateral" data-pinned={!isDesktopSidebarCollapsed}
+        className="vestika-desktop-sidebar hidden lg:flex flex-col fixed left-0 top-16 bottom-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30 py-3 space-y-4 scrollbar-thin">
+        <button type="button" onClick={toggleDesktopSidebar}
+          aria-pressed={!isDesktopSidebarCollapsed}
+          aria-label={isDesktopSidebarCollapsed ? 'Anclar menú' : 'Desanclar menú'}
+          title={isDesktopSidebarCollapsed ? 'Anclar menú' : 'Desanclar menú'}
+          className="vestika-sidebar-pin sticky top-0 z-10 flex items-center text-left shrink-0 rounded-xl bg-slate-100 dark:bg-slate-800 hover:text-accent transition-colors">
+          <span className="vestika-sidebar-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`w-5 h-5 ${isDesktopSidebarCollapsed ? 'text-slate-500 -rotate-45' : 'text-accent'}`} aria-hidden="true">
+              <path d="M16 3l5 5-3 1-3 5v3l-2 2-3.5-3.5L4 21l5.5-5.5L6 12l2-2h3l5-3 1-3z" />
+            </svg>
+          </span>
+          <span className="vestika-sidebar-label text-xs font-semibold">{isDesktopSidebarCollapsed ? 'Anclar menú' : 'Desanclar menú'}</span>
         </button>
         {filteredGroups.map((group) => {
           const GroupIcon = group.icon;
           return (
-            <div key={group.id} className="space-y-1">
-              {/* Group Title */}
-              <div className="flex items-center gap-2 px-3 py-1 text-slate-400 dark:text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-1 mb-2">
-                <GroupIcon className="w-3.5 h-3.5 text-accent opacity-80" />
-                {!isDesktopSidebarCollapsed && <span className="text-[10px] font-semibold uppercase tracking-wide">{group.label}</span>}
+            <div key={group.id} className="space-y-1 shrink-0">
+              <div className="flex items-center py-1 text-slate-400 dark:text-slate-500 border-b border-slate-100 dark:border-slate-800 pb-1 mb-2">
+                <span className="vestika-sidebar-icon"><GroupIcon className="w-3.5 h-3.5 text-accent opacity-80" /></span>
+                <span className="vestika-sidebar-label text-[10px] font-semibold uppercase tracking-wide">{group.label}</span>
               </div>
-              
-              {/* Group Items */}
               <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const isActive = currentView === item.view;
                   const Icon = item.icon;
+                  const hasAlerts = item.view === View.INCIDENTS && pendingCount > 0;
                   return (
                      <button
+                       type="button"
                        key={item.view}
                        onClick={() => setCurrentView(item.view)}
-                       className={`flex items-center ${isDesktopSidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-3'} w-full py-2 rounded-xl transition-all duration-200 group text-left relative
-                         ${isActive 
-                           ? 'bg-accent text-white shadow-md shadow-accent/15 font-semibold' 
+                       aria-label={hasAlerts ? `${item.label} (${pendingCount} pendientes)` : item.label}
+                       aria-current={isActive ? 'page' : undefined}
+                       title={item.label}
+                       className={`flex items-center w-full h-11 rounded-xl transition-colors duration-150 group text-left relative
+                         ${isActive
+                           ? 'bg-accent text-white shadow-md shadow-accent/15 font-semibold'
                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
                          }`}
                      >
-                       <div className={`p-1.5 rounded-lg transition-colors ${isActive ? 'bg-white/15 text-white' : 'bg-transparent text-accent group-hover:bg-accent/10'}`}>
-                         <Icon className="w-4 h-4" />
-                       </div>
-                       {!isDesktopSidebarCollapsed && <div className="flex-grow min-w-0">
-                         <p className="text-xs font-semibold leading-none">{item.label}</p>
+                       <span className="vestika-sidebar-icon">
+                         <span className={`p-1.5 rounded-lg transition-colors ${isActive ? 'bg-white/15 text-white' : 'bg-transparent text-accent group-hover:bg-accent/10'}`}>
+                           <Icon className="w-4 h-4" />
+                         </span>
+                       </span>
+                       <div className={`vestika-sidebar-label flex-1 ${hasAlerts ? 'pr-7' : 'pr-1'}`}>
+                         <p className="text-xs font-semibold leading-none truncate">{item.label}</p>
                          <p className={`text-[10px] leading-tight mt-0.5 truncate ${isActive ? 'text-accent/80 dark:text-slate-300' : 'text-slate-500 dark:text-slate-400'}`}>
                            {item.description}
                          </p>
-                       </div>}
-                       {item.view === View.INCIDENTS && pendingCount > 0 && (
-                           <span className={`flex-shrink-0 w-4 h-4 flex items-center justify-center rounded-full text-[9px] font-black ${isActive ? 'bg-accent text-white animate-none' : 'bg-red-500 text-white animate-pulse'}`}>
+                       </div>
+                       {hasAlerts && (
+                           <span className="vestika-sidebar-alert absolute flex items-center justify-center rounded-full text-[9px] font-black bg-red-500 text-white">
                                {pendingCount}
                            </span>
                        )}
@@ -489,7 +503,6 @@ const Header: React.FC<HeaderProps> = ({
             </div>
           );
         })}
-        
       </aside>
 
       <div className="h-16 lg:h-16"></div>

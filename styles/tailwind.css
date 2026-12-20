@@ -224,3 +224,63 @@ body:has([data-manual-entry-dialog]) .read-diagnostics-trigger {
   top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
   right: 3.5rem;
 }
+
+/* Desktop navigation: the icon rail stays fixed; hover expands only the overlay. */
+.vestika-desktop-sidebar {
+  width: 5rem;
+  --vestika-sidebar-label-visibility: hidden;
+  padding-inline: .5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  transition: width 120ms ease-out;
+}
+.vestika-desktop-sidebar[data-pinned="true"],
+.vestika-desktop-sidebar:has(:focus-visible) {
+  width: 15rem;
+  --vestika-sidebar-label-visibility: visible;
+}
+.vestika-sidebar-icon {
+  width: 3.5rem;
+  flex: 0 0 3.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vestika-sidebar-pin {
+  width: 100%;
+  min-height: 2.5rem;
+}
+.vestika-sidebar-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  visibility: var(--vestika-sidebar-label-visibility);
+}
+.vestika-sidebar-alert {
+  top: .125rem;
+  right: .125rem;
+  min-width: 1rem;
+  padding-inline: .1875rem;
+  height: 1rem;
+}
+.vestika-desktop-sidebar[data-pinned="true"] .vestika-sidebar-alert,
+.vestika-desktop-sidebar:has(:focus-visible) .vestika-sidebar-alert {
+  top: 50%;
+  right: .375rem;
+  transform: translateY(-50%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .vestika-desktop-sidebar[data-pinned="false"]:hover {
+    width: 15rem;
+    --vestika-sidebar-label-visibility: visible;
+  }
+  .vestika-desktop-sidebar[data-pinned="false"]:hover .vestika-sidebar-alert {
+    top: 50%;
+    right: .375rem;
+    transform: translateY(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vestika-desktop-sidebar { transition: none; }
+}

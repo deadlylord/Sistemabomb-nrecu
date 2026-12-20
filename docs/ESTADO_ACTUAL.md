@@ -1,5 +1,9 @@
 # Vestika POS — Estado operativo y decisiones
 
+## 2026-12-20 — Menú lateral escritorio 1.1.235
+
+El menú desanclado se expande al pasar el ratón y al navegar con teclado, sin cambiar el ancho del contenido. El botón de anclaje mantiene la preferencia local existente. Los iconos tienen un ancho fijo y la alerta de novedades se posiciona sin desplazar el icono. Se elimina la transición del padding del contenido. Menú móvil, permisos, rutas y consultas se conservan. Pruebas estructurales y análisis sintáctico aprobados; falta validación visual autenticada.
+
 ## 2026-12-20 — Hotfix carrito POS 1.1.234
 
 El nombre de la prenda admite dos líneas, el nombre del proveedor queda truncado dentro del ancho disponible y los controles de cantidad y eliminación conservan su ancho. El precio puede acomodarse en varias líneas y su editor se limita al ancho disponible. Sin cambios de cálculo, permisos o Firebase. Prueba de regresión estructural y análisis sintáctico aprobados; validación visual autenticada pendiente.
