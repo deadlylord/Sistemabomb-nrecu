@@ -860,15 +860,16 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                   </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Keep the column names in the same scroll container as the batch rows. */}
+              <div className="relative isolate max-h-[65dvh] overflow-auto" role="region" aria-label="Productos del lote por local" tabIndex={0}>
                   <table className="w-full text-left border-collapse">
-                      <thead>
-                          <tr className="bg-gray-100 dark:bg-gray-800/80 border-b dark:border-gray-700">
+                      <thead className="sticky top-0 z-20 bg-gray-100 dark:bg-gray-800 shadow-sm">
+                          <tr className="bg-gray-100 dark:bg-gray-800 border-b dark:border-gray-700">
                               <th className="p-4 text-[10px] font-black uppercase text-gray-500 w-1/4">Producto</th>
                               {activeStoreIds.map(sid => {
                                   const store = stores.find(s => s.id === sid);
                                   return (
-                                  <th key={sid} className="p-4 border-l dark:border-gray-700 min-w-[300px] relative overflow-hidden" style={{ borderTop: `4px solid ${store?.accentColor || '#ff007f'}` }}>
+                                  <th key={sid} className="p-4 border-l dark:border-gray-700 min-w-[300px] relative overflow-hidden" style={{ boxShadow: `inset 0 4px 0 ${store?.accentColor || '#ff007f'}` }}>
                                       <div className="absolute inset-0 opacity-5 pointer-events-none" style={{ backgroundColor: store?.accentColor || 'transparent' }}></div>
                                       <span className="text-[11px] font-black uppercase tracking-wider relative z-10" style={{ color: store?.accentColor || '#ff007f' }}>
                                           {store?.name}
@@ -878,7 +879,7 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                               <th className="p-4 w-10"></th>
                           </tr>
                       </thead>
-                      <tbody className="divide-y dark:divide-gray-800">
+                      <tbody className="relative z-0 divide-y dark:divide-gray-800">
                           {batchItems.map((item) => (
                               <tr key={item.id} className="hover:bg-gray-50 dark:hover:bg-accent/5 transition-colors">
                                   <td className="p-4">

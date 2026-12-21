@@ -1,5 +1,9 @@
 # Vestika POS — Estado operativo y decisiones
 
+## 2026-12-21 — Compras por lote 1.1.236
+
+La tabla del lote tiene desplazamiento vertical y horizontal con encabezado de locales fijo, colores de tienda y columnas alineadas. Su altura máxima es 65dvh; totales y acciones permanecen debajo. No cambia cálculo, stock, guardado ni consultas. Once pruebas de Compras y análisis sintáctico aprobados; comprobación visual autenticada pendiente.
+
 ## 2026-12-20 — Menú lateral escritorio 1.1.235
 
 El menú desanclado se expande al pasar el ratón y al navegar con teclado, sin cambiar el ancho del contenido. El botón de anclaje mantiene la preferencia local existente. Los iconos tienen un ancho fijo y la alerta de novedades se posiciona sin desplazar el icono. Se elimina la transición del padding del contenido. Menú móvil, permisos, rutas y consultas se conservan. Pruebas estructurales y análisis sintáctico aprobados; falta validación visual autenticada.

@@ -57,7 +57,8 @@ export const generateUniqueSku = (name: string, existingSkus: Set<string>): stri
 };
 
 export const APP_VERSIONS: VersionLog[] = [
-  { version: '1.1.235', date: '2026-12-20', description: 'Menú lateral de escritorio anclable', isCurrent: true, changes: ['Iconos alineados, expansión temporal con el ratón y opción de anclar sin animar el ancho del catálogo.'] },
+  { version: '1.1.236', date: '2026-12-21', description: 'Encabezado fijo del lote de compras', isCurrent: true, changes: ['Mantiene visibles los nombres de locales mientras se desplazan las prendas dentro de la tabla del lote.'] },
+  { version: '1.1.235', date: '2026-12-20', description: 'Menú lateral de escritorio anclable', isCurrent: false, changes: ['Iconos alineados, expansión temporal con el ratón y opción de anclar sin animar el ancho del catálogo.'] },
   { version: '1.1.234', date: '2026-12-20', description: 'Selector de unidades visible en el carrito', isCurrent: false, changes: ['Los nombres largos ocupan hasta dos líneas y el selector de cantidad permanece visible.'] },
   { version: '1.1.232', date: '2026-12-18', description: 'Catálogo del POS más compacto en móvil', isCurrent: false, changes: ['Agrupa los controles del catálogo en móvil, mantiene visible el buscador sin abrir el teclado automáticamente y muestra tarjetas por tandas al desplazarse.'] },
   { version: '1.1.231', date: '2026-12-18', description: 'Total de unidades por local al finalizar el lote de compras', changes: ['Agrega el total de unidades del lote por cada sede seleccionada junto al resumen final, sin nuevas consultas.'] },
