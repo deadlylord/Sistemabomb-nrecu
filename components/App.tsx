@@ -3740,7 +3740,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         )}
         {currentView === View.INVENTORY_TRANSFER && <InventoryTransferView readOnly={recordReadOnly} inventory={inventory} stores={visibleStores} currentUser={currentUser} transfers={inventoryTransfers.filter(t => visibleStoreIds.has(t.fromStoreId) && visibleStoreIds.has(t.toStoreId) && (!recordReadOnly || t.fromStoreId === currentStoreId || t.toStoreId === currentStoreId))} onTransfer={(data) => handleInventoryTransfer(data)} onDeleteTransfer={handleDeleteTransfer} onResetBalances={handleResetBalances} />}
         {currentView === View.LAYAWAY && <LayawayView stores={visibleStores} readOnly={recordReadOnly} layaways={layaways} sellers={visibleSellers} inventory={inventory} onAddPayment={handleAddPaymentToLayaway} onFulfillPreOrder={handleFulfillPreOrder} onDeleteLayaway={handleDeleteLayaway} onUpdateLayaway={handleUpdateLayaway} currentUser={currentUser} roles={visibleRoles} />}
-        {currentView === View.PURCHASES && <PurchasesView key={dataScope} warehouseAccess={warehouseEnabled && currentUser.companyId === operationalCompanyId && !recordReadOnly ? {
+        {currentView === View.PURCHASES && <PurchasesView key={dataScope} draftUserId={currentUser.id} warehouseAccess={warehouseEnabled && currentUser.companyId === operationalCompanyId && !recordReadOnly ? {
           userId: currentUser.id,
           companyId: operationalCompanyId,
           storeIds: new Set(visibleStores.filter(store => (warehouseAdmin || store.id === currentUser.storeId) && !store.isDisabled && store.status !== 'inactive').map(store => store.id)),

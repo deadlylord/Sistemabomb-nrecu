@@ -1,6 +1,7 @@
+import { openBatchDraft, productCost, type BatchPurchaseItem } from '../services/purchaseBatchDraft';
 import { useViewFilter } from '../services/viewFilters';
 
-import React, { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useLayoutEffect, useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
 import { Purchase, Product, Category, Store } from '../types';
 import { PlusCircleIcon, EditIcon, TrashIcon, SearchIcon, CheckIcon, CrossIcon, BuildingStorefrontIcon, PackageIcon, CameraIcon, PlusIcon, HistoryIcon, CopyIcon, TagIcon, PrintIcon, CalendarIcon, SwapIcon } from './Icons';
 import { formatCOP, encodePrice, normalizeText } from '../constants';
@@ -12,6 +13,7 @@ import { buildPurchaseStockIndex, purchaseStockAt, purchaseStockTotals, projecte
 const WarehousePanel = lazy(() => import('./WarehousePanel'));
 
 interface PurchasesViewProps {
+  draftUserId: string;
   warehouseAccess?: { userId: string; companyId: string; storeIds: Set<string> };
   purchases: Purchase[];
   inventory: Product[];
@@ -33,17 +35,6 @@ interface PurchasesViewProps {
   onUpdateProduct: (updatedProduct: Product, imageFile?: File) => Promise<void>;
   onLoadFullHistory?: () => void;
   isFullHistoryLoaded?: boolean;
-}
-
-interface BatchPurchaseItem {
-    id: string;
-    productId?: string;
-    productName: string;
-    imageUrl?: string;
-    categoryId: string;
-    isNew: boolean;
-    supplier: string;
-    storeEntries: Record<string, { quantity: string; cost: string; price: string; }>;
 }
 
 type HistorySortKey = 'createdAt' | 'productName' | 'supplier' | 'storeId' | 'quantity' | 'totalCost';
@@ -99,11 +90,15 @@ const PurchaseBatchStock: React.FC<{ row: PurchaseStockLine; showWarehouse: bool
   </div>;
 };
 
-const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchases, inventory, allInventoryForSearch, stockInventory, stockStores, stockCompanyId, stockStates, showWarehouseStock, categories, stores, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
+const PurchasesView: React.FC<PurchasesViewProps> = ({ draftUserId, warehouseAccess, purchases, inventory, allInventoryForSearch, stockInventory, stockStores, stockCompanyId, stockStates, showWarehouseStock, categories, stores, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
+  const [localBatch] = useState(() => openBatchDraft(stockCompanyId, draftUserId, stores.map(s => s.id)));
+  const [draftError, setDraftError] = useState(localBatch.blocked);
+  const [restored, setRestored] = useState(!!localBatch.draft);
+  const [interrupted, setInterrupted] = useState(!!localBatch.draft?.interrupted);
   const [productSearch, setProductSearch] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [activeStoreIds, setActiveStoreIds] = useState<string[]>([currentStoreId]);
-  const [globalSupplier, setGlobalSupplier] = useState('');
+  const [activeStoreIds, setActiveStoreIds] = useState<string[]>(() => localBatch.draft?.activeStoreIds ?? [currentStoreId]);
+  const [globalSupplier, setGlobalSupplier] = useState(() => localBatch.draft?.globalSupplier ?? '');
   const [showGlobalSupplierSuggestions, setShowGlobalSupplierSuggestions] = useState(false);
   const [itemSupplierSearchId, setItemSupplierSearchId] = useState<string | null>(null);
   
@@ -126,9 +121,17 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
   const [historySortConfig, setHistorySortConfig] = useState<{ key: HistorySortKey, direction: 'asc' | 'desc' }>({ key: 'createdAt', direction: 'desc' });
   const [successMessage, setSuccessMessage] = useState('');
 
-  const [batchItems, setBatchItems] = useState<BatchPurchaseItem[]>([]);
+  const [batchItems, setBatchItems] = useState<BatchPurchaseItem[]>(() => localBatch.draft?.batchItems ?? []);
   const [isProcessingBatch, setIsProcessingBatch] = useState(false);
   const processingBatch = useRef(false);
+  useLayoutEffect(() => {
+    if (processingBatch.current) return;
+    if (!batchItems.length) {
+      setRestored(false);
+      setInterrupted(false);
+    }
+    setDraftError(!localBatch.save({ batchItems, activeStoreIds, globalSupplier, interrupted }));
+  }, [localBatch, batchItems, activeStoreIds, globalSupplier, interrupted]);
   const [warehousePurchases, setWarehousePurchases] = useState<Purchase[]>([]);
   const [warehouseModal, setWarehouseModal] = useState<{ storeId: string; purchases: Purchase[]; initialSelectedIds?: string[] } | null>(null);
   const [selectedHistoryIds, setSelectedHistoryIds] = useState<Set<string>>(new Set());
@@ -372,10 +375,17 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
         if (!hasQty) { alert(`El producto "${item.productName}" no tiene cantidades en las tiendas seleccionadas.`); return; }
     }
 
+    if (interrupted && !window.confirm('El registro anterior se interrumpió. ¿Verificaste el historial y retiraste las compras ya registradas?')) return;
     processingBatch.current = true;
+    setInterrupted(false);
     setIsProcessingBatch(true);
     const confirmedItems = new Set<string>();
     const savedPurchases: Purchase[] = [];
+    const checkpoint = (pending: boolean) => {
+      const remaining = batchItems.filter(item => !confirmedItems.has(item.id));
+      setDraftError(!localBatch.save({ batchItems: remaining, activeStoreIds, globalSupplier, interrupted: pending }));
+    };
+    checkpoint(true);
     try {
         for (const item of batchItems) {
             const finalStoreEntries: Record<string, { quantity: number; cost: number; price: number; supplier: string }> = {};
@@ -399,10 +409,12 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                 });
                 savedPurchases.push(...saved);
                 confirmedItems.add(item.id);
+                checkpoint(true);
             }
         }
         setSuccessMessage('Lote procesado correctamente.');
     } catch (error: any) {
+        setInterrupted(true);
         alert("Error: " + error.message);
     } finally {
         setBatchItems(previous => previous.filter(item => !confirmedItems.has(item.id)));
@@ -838,6 +850,7 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
         </div>
       </div>
 
+      {draftError && <p role="alert" className="p-3 bg-red-50 text-red-800 rounded-xl">No se pudo guardar o recuperar el borrador local. Revisa las otras pestañas y el almacenamiento del navegador antes de cerrar.</p>}
       {/* VISTA DEL LOTE ACTUAL */}
       {batchItems.length > 0 && (
           <div className="bg-white dark:bg-secondary rounded-2xl shadow-2xl border-2 border-accent/20 overflow-hidden flex flex-col animate-slide-up">
@@ -860,6 +873,10 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                   </div>
               </div>
 
+              <div role="status" className="px-4 py-2 text-xs font-semibold">
+                {interrupted ? 'Registro interrumpido. Revisa el historial antes de volver a finalizar el lote.' :
+                  isProcessingBatch ? 'Registrando compras…' : !draftError && (restored ? 'Borrador recuperado y guardado en este navegador.' : 'Borrador guardado en este navegador.')}
+              </div>
               {/* Keep the column names in the same scroll container as the batch rows. */}
               <div className="relative isolate max-h-[65dvh] overflow-auto" role="region" aria-label="Productos del lote por local" tabIndex={0}>
                   <table className="w-full text-left border-collapse">
@@ -876,6 +893,7 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                                       </span>
                                   </th>
                               )})}
+                              <th scope="col" className="p-4 min-w-[140px] border-l dark:border-gray-700 text-right text-xs font-black uppercase">Costo total</th>
                               <th className="p-4 w-10"></th>
                           </tr>
                       </thead>
@@ -973,6 +991,9 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
                                           </div>
                                       </td>
                                   )})}
+                                  <td className="p-4 text-right whitespace-nowrap border-l dark:border-gray-700 font-black tabular-nums text-accent">
+                                      {formatCOP(productCost(item, activeStoreIds))}
+                                  </td>
                                   <td className="p-4">
                                       <button onClick={() => handleRemoveFromBatch(item.id)} className="p-2 text-gray-300 hover:text-red-500 transition-colors"><TrashIcon className="w-5 h-5"/></button>
                                   </td>
@@ -995,7 +1016,7 @@ const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchase
               </div>
 
               <div className="p-6 bg-gray-50 dark:bg-gray-900 border-t dark:border-gray-800 flex flex-col sm:flex-row justify-between items-center gap-6">
-                    <button onClick={() => setBatchItems([])} className="text-gray-400 font-bold text-xs hover:text-red-500 uppercase tracking-widest transition-colors">Limpiar Lote</button>
+                    <button disabled={isProcessingBatch} onClick={() => { if (window.confirm('¿Limpiar el lote y eliminar su borrador de este navegador?')) setBatchItems([]); }} className="text-gray-400 font-bold text-xs hover:text-red-500 uppercase tracking-widest transition-colors">Limpiar Lote</button>
                     <div className="flex flex-col sm:flex-row items-center gap-4">
                         <div className="text-center sm:text-right">
                             <p className="text-[10px] font-black uppercase tracking-wider text-gray-400">Total Lote ({batchTotalUnits} uds)</p>

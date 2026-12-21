@@ -1,5 +1,9 @@
 # Vestika POS — Estado operativo y decisiones
 
+## 2026-12-21 — Compras 1.1.237
+
+La última columna de importes suma cantidad por costo de cada local seleccionado. El borrador se guarda en localStorage por usuario y empresa. Se descartan las filas confirmadas y se advierte ante interrupciones o fallos de almacenamiento. Verificar historial antes de reintentar un registro interrumpido. Pruebas de Compras 15/15 con almacenamiento simulado. Falta validación visual autenticada.
+
 ## 2026-12-21 — Compras por lote 1.1.236
 
 La tabla del lote tiene desplazamiento vertical y horizontal con encabezado de locales fijo, colores de tienda y columnas alineadas. Su altura máxima es 65dvh; totales y acciones permanecen debajo. No cambia cálculo, stock, guardado ni consultas. Once pruebas de Compras y análisis sintáctico aprobados; comprobación visual autenticada pendiente.
