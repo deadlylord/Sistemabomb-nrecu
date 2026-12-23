@@ -647,8 +647,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   }, [isOperationalView, isAppReady, isAuthReady, currentUser?.id, operationalCompanyId, companyStoreKey, currentView]);
 
   const needsInventory = (isVerificationModalOpen && !storeVerificationClosed || !summaryOnly && [...(!summaryInventoryMode ? [View.DASHBOARD] : []), View.POS, View.INVENTORY, View.WAREHOUSE, View.INVENTORY_TRANSFER, View.LAYAWAY, View.PURCHASES, View.SETTINGS, View.INCIDENTS, View.ACCOUNTING, View.TAG_SCANNING].includes(currentView));
+  const liveCeo = canAccessCurrentView && isAppReady && isAuthReady && !!currentUser && currentView === View.CEO_CENTER && isCeoCenterActivated && ceoActivationScope === dataScope;
   const inventoryStoreKey = scopedStoreLoadingEnabled
-    ? JSON.stringify(isGlobalMode && needsInventory || isReportsModalOpen || currentView === View.PURCHASES ? [...visibleStoreIds].sort() : needsInventory && currentStoreId && visibleStoreIds.has(currentStoreId) ? [currentStoreId] : [])
+    ? JSON.stringify(isGlobalMode && needsInventory || isReportsModalOpen || currentView === View.PURCHASES || (liveCeo && isAdmin) ? [...visibleStoreIds].sort() : needsInventory && currentStoreId && visibleStoreIds.has(currentStoreId) ? [currentStoreId] : [])
     : companyStoreKey;
   const purchaseStockKey = JSON.stringify([dataScope, inventoryStoreKey]);
   const purchaseStockStores = useMemo(() => visibleStores.filter(store =>
@@ -706,9 +707,19 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   useCompanyCollection('sales', companyStoreIds, dataScope, liveAnalytics, setAllSales);
   useCompanyCollection('layaways', companyStoreIds, dataScope, liveAnalytics, setAllLayaways);
   useCompanyCollection('incidents', companyStoreIds, dataScope, liveAnalytics, setAllIncidents);
-  const liveCeo = isAppReady && isAuthReady && !!currentUser && currentView === View.CEO_CENTER && isCeoCenterActivated && ceoActivationScope === dataScope;
   const ceoStoreIds = ceoSelectedStoreId === 'all' ? companyStoreIds : companyStoreIds.filter(id => id === ceoSelectedStoreId);
-  useCompanyCollection('sales', ceoStoreIds, dataScope, liveCeo, setCeoSales);
+  const ceoSalesStatus = useCompanyCollection('sales', ceoStoreIds, dataScope, liveCeo, setCeoSales, ceoStoreIds, true);
+  // Non-admin sessions can only use the assigned store, even in the consolidated view.
+  const [ceoLocalInventory, setCeoLocalInventory] = useState<Product[]>([]);
+  const localIds = !isAdmin && currentUser?.storeId && visibleStoreIds.has(currentUser.storeId)
+    && currentStoreId === currentUser.storeId ? [currentUser.storeId] : [];
+  const localStockStatus = useCompanyCollection('inventory', localIds, dataScope, liveCeo && !isAdmin, setCeoLocalInventory, localIds, true);
+  const ceoStockStates = isAdmin
+    ? companyStoreIds.map(id => purchaseStockStates.get(id))
+    : localIds.map(id => localStockStatus[id]);
+  const ceoInventoryStatus = !ceoStockStates.length || ceoStockStates.includes('error')
+    || (!isAdmin && ceoStoreIds.some(id => !localIds.includes(id))) ? 'error'
+    : ceoStockStates.every(state => state === 'ready') ? 'ready' : 'loading';
   useCompanyCollection('layaways', ceoStoreIds, dataScope, liveCeo, setCeoLayaways);
   useCompanyCollection('purchases', ceoStoreIds, dataScope, liveCeo, setCeoPurchases);
   useCompanyCollection('expenses', ceoStoreIds, dataScope, liveCeo, setCeoExpenses);
@@ -3815,8 +3826,10 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
             selectedStoreId={ceoSelectedStoreId}
             onSelectStore={setCeoSelectedStoreId}
             sales={ceoSales}
+            salesStatusByStore={ceoSalesStatus}
+            inventoryStatus={ceoInventoryStatus}
             layaways={ceoLayaways}
-            inventory={isAdmin ? globalInventoryForSearch.filter(p => visibleStoreIds.has(p.storeId)) : inventory}
+            inventory={ceoInventoryStatus !== 'ready' ? [] : isAdmin ? globalInventoryForSearch.filter(p => visibleStoreIds.has(p.storeId)) : ceoLocalInventory}
             purchases={ceoPurchases}
             expenses={ceoExpenses}
             stores={visibleStores}

@@ -25,7 +25,8 @@ test('shared store subscription survives navigation and metadata renders, cleans
           export const where = (field, op, value) => ({ field, op, value });
           export const query = (source, filter) => ({ source, filter });
           export const connections = [];
-          export function onSnapshot(query, apply) {
+          export function onSnapshot(query, options, apply) {
+            if (typeof options === "function") apply = options;
             const connection = { query, apply, closed: false };
             connections.push(connection);
             return () => { connection.closed = true; };

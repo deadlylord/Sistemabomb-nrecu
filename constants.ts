@@ -57,7 +57,8 @@ export const generateUniqueSku = (name: string, existingSkus: Set<string>): stri
 };
 
 export const APP_VERSIONS: VersionLog[] = [
-  { version: '1.1.237', date: '2026-12-21', description: 'Costo por producto y recuperación del lote', isCurrent: true, changes: ['Suma los costos por referencia entre sedes activas. Guarda el lote pendiente en este navegador por usuario y empresa.'] },
+  { version: '1.1.238', date: '2026-12-23', description: 'Inventario y recomendaciones en CEO Center', isCurrent: true, changes: ['Confirma ventas y existencias antes de recomendar compras o traslados entre sedes.', 'Ventas lentas muestra hasta 15 referencias sin ventas positivas en el período, ordenadas por el costo de las existencias.'] },
+  { version: '1.1.237', date: '2026-12-21', description: 'Costo por producto y recuperación del lote', isCurrent: false, changes: ['Suma los costos por referencia entre sedes activas. Guarda el lote pendiente en este navegador por usuario y empresa.'] },
   { version: '1.1.236', date: '2026-12-21', description: 'Encabezado fijo del lote de compras', isCurrent: false, changes: ['Mantiene visibles los nombres de locales mientras se desplazan las prendas dentro de la tabla del lote.'] },
   { version: '1.1.235', date: '2026-12-20', description: 'Menú lateral de escritorio anclable', isCurrent: false, changes: ['Iconos alineados, expansión temporal con el ratón y opción de anclar sin animar el ancho del catálogo.'] },
   { version: '1.1.234', date: '2026-12-20', description: 'Selector de unidades visible en el carrito', isCurrent: false, changes: ['Los nombres largos ocupan hasta dos líneas y el selector de cantidad permanece visible.'] },

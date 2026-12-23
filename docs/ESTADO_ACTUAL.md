@@ -1,5 +1,11 @@
 # Vestika POS — Estado operativo y decisiones
 
+## 2026-12-23 — CEO Center 1.1.238
+
+Promoción selectiva de 343b3e00 sobre main aa82586f. Al activar el análisis se comprueban ventas e inventario por sede antes de sugerir compras o traslados. En una sede se indica si hay stock en otras. Todas las Sedes calcula unidades sugeridas con stock de piso. Ventas Lentas ordena hasta 15 referencias sin ventas positivas en el periodo por costo de las existencias. Activar el módulo puede leer inventario de las sedes autorizadas y cambiar la selección puede leer su historial de ventas. Se detiene la carga de análisis al perder el permiso. No se cambian reglas, datos, servicios desplegados ni configuración de Firebase.
+
+Compilación Vite correcta. Con las mismas dependencias, la suite de Node pasa de 427/451 a 430/454 con los mismos 24 fallos. TypeScript mantiene los tres errores previos de AppErrorBoundary. Pruebas dirigidas 49/49, incluida una comprobación local de React con dos sedes simuladas. Sin validación con sesión de producción ni emulador de reglas.
+
 ## 2026-12-21 — Compras 1.1.237
 
 La última columna de importes suma cantidad por costo de cada local seleccionado. El borrador se guarda en localStorage por usuario y empresa. Se descartan las filas confirmadas y se advierte ante interrupciones o fallos de almacenamiento. Verificar historial antes de reintentar un registro interrumpido. Pruebas de Compras 15/15 con almacenamiento simulado. Falta validación visual autenticada.
