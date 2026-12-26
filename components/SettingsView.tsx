@@ -31,8 +31,8 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ companyId, activeStoreId, stores: rawStores, allInventory, categories, onSave, onResetStoreData, currentUser, roles, onRecompressAllProductImages, isRecompressing, recompressProgress, onGenerateTestData, onReactivateAllProducts }) => {
   const stores = React.useMemo(() => rawStores.filter(store => (store.companyId || DEFAULT_COMPANY_ID) === companyId), [rawStores, companyId]);
-  const ownRole = resolveTenantRole(currentUser, roles, stores);
-  const isAdmin = ownRole?.userType === 'admin' || ['administrator', 'administrador'].includes((ownRole?.name || '').toLowerCase());
+  const ownRole = resolveTenantRole(currentUser, roles, stores) || (stores.length === 0 ? roles.find(r => r.id === currentUser.roleId) : undefined);
+  const isAdmin = isTenantAdministrator(ownRole);
 
   const [selectedStoreId, setSelectedStoreId] = useState<string>((stores.some(store => store.id === (activeStoreId || currentUser.storeId)) ? (activeStoreId || currentUser.storeId) : stores[0]?.id) || '');
   const [localSettings, setLocalSettings] = useState<Store | null>(stores.find(s => s.id === selectedStoreId) || null);

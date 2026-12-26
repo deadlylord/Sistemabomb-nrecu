@@ -1,4 +1,5 @@
 import { ownedInventoryUnits } from '../services/inventoryOwnership';
+import { isTenantAdministrator, resolveTenantRole } from '../services/tenantIdentity';
 import { useViewFilter } from '../services/viewFilters';
 import { analyticsScope, selectAnalyticsRows } from '../services/analyticsScope';
 import { getInventoryCategorySummary } from '../services/inventoryCategories';
@@ -76,8 +77,10 @@ const InventoryView: React.FC<InventoryViewProps> = ({ companyId, inventory: raw
   const [searchTerm, setSearchTerm] = useViewFilter('InventoryView:searchTerm', '');
   const searchInputRef = useRef<HTMLInputElement>(null);
   
-  const adminRole = useMemo(() => roles.find(r => r.name === 'Administrator'), [roles]);
-  const isAdmin = useMemo(() => currentUser.roleId === adminRole?.id, [currentUser, adminRole]);
+  const isAdmin = useMemo(
+    () => isTenantAdministrator(resolveTenantRole(currentUser, roles, stores) || (stores.length === 0 ? roles.find(r => r.id === currentUser.roleId) : undefined)),
+    [currentUser, roles, stores]
+  );
   const [filterCategoryId, setFilterCategoryId] = useViewFilter('InventoryView:filterCategoryId', '');
   const [filterVelocity, setFilterVelocity] = useViewFilter('InventoryView:filterVelocity', '');
   const [historyModalProduct, setHistoryModalProduct] = useState<Product | null>(null);

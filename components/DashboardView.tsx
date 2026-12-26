@@ -13,6 +13,7 @@ import CategorySalesChart from './CategorySalesChart';
 import { previousPeriod } from '../services/previousPeriod';
 import { useViewFilter } from '../services/viewFilters';
 import { analyticsScope, selectAnalyticsRows } from '../services/analyticsScope';
+import { isTenantAdministrator, resolveTenantRole } from '../services/tenantIdentity';
 
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Store, Product, Sale, Layaway, Seller, Role, View, Category, PaymentMethod, DailyNote, Incident, IncidentStatus, IncidentType, Payment, CartItem, Purchase, Expense } from '../types';
@@ -122,9 +123,8 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
 
 
   const isAdmin = useMemo(() => {
-    const adminRole = roles.find(r => (r.name || '').toLowerCase() === 'administrator' || (r.name || '').toLowerCase() === 'administrador');
-    return currentUser.roleId === adminRole?.id || currentUser.roleId === '1';
-  }, [currentUser, roles]);
+    return isTenantAdministrator(resolveTenantRole(currentUser, roles, stores) || (stores.length === 0 ? roles.find(r => r.id === currentUser.roleId) : undefined));
+  }, [currentUser, roles, stores]);
 
   useEffect(() => { if (props.initialSection) document.getElementById(props.initialSection)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [props.initialSection]);
   const metricMoney = (value:number)=>props.activityLoading ? '—' : formatCOP(value);

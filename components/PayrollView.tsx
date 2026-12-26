@@ -409,6 +409,10 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
   const handleRegisterPayment = async () => {
     if (result && !isSaving) {
       const finalTotal = result.totalToPay + totalBonuses - totalDeductions;
+      if (!Number.isFinite(finalTotal) || finalTotal < 0) {
+        alert('El total a pagar no puede ser negativo. Revisa las deducciones.');
+        return;
+      }
       const typeLabel = result.paymentType === 'nomina' ? 'nómina' : (result.paymentType === 'admin' ? 'salario administrativo' : 'pago de utilidades');
       const finalPaidAt = new Date(registrationDate + 'T12:00:00-05:00').toISOString();
 
@@ -431,6 +435,9 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
 
             const finalData = {
               ...result,
+              sellerId: isManualName ? undefined : (selectedSeller || undefined),
+              startDate,
+              endDate,
               storeId: scope.storeId,
               companyId,
               totalToPay: finalTotal,
@@ -454,7 +461,7 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
             alert("Pago registrado correctamente.");
         } catch (error) {
             console.error("Error saving payroll:", error);
-            alert("Error al guardar el pago. Por favor intenta de nuevo.");
+            alert(error instanceof Error ? error.message : "Error al guardar el pago. Por favor intenta de nuevo.");
         } finally {
             setIsSaving(false);
         }

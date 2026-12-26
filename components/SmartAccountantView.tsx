@@ -197,7 +197,7 @@ const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
             const d = new Date(r.date);
             const isPayroll = r.subCategory === 'Personal';
             const isInPeriod = d >= startOfSelected && d <= endOfSelected;
-            return isPayroll && isInPeriod && !r.excludeFromAccounting;
+            return r.amount < 0 && isPayroll && isInPeriod && !r.excludeFromAccounting;
         })
         .reduce((sum, r) => sum + Math.abs(r.amount), 0);
 
@@ -206,7 +206,7 @@ const SmartAccountantView: React.FC<SmartAccountantViewProps> = ({
             const d = new Date(r.date);
             const isPurchase = r.subCategory === 'Mercancía/Compras' && !r.excludeFromAccounting;
             const isInPeriod = d >= startOfSelected && d <= endOfSelected;
-            return isPurchase && isInPeriod;
+            return r.amount < 0 && isPurchase && isInPeriod;
         })
         .reduce((sum, r) => sum + Math.abs(r.amount), 0);
 

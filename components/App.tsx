@@ -3837,9 +3837,26 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   
   const handleSavePayroll = async (payrollData: any) => {
       if (!canLoadStore || !currentStoreId || !currentUser || payrollData.storeId !== currentStoreId || payrollData.companyId !== operationalCompanyId) throw new Error('El cálculo no corresponde a la empresa y sede activas.');
-      const newRef = doc(collection(db, 'payrollHistory'));
+      const totalToPay = Number(payrollData.totalToPay);
+      if (!Number.isFinite(totalToPay) || totalToPay < 0) {
+        throw new Error('El total a pagar no puede ser negativo. Revisa las deducciones.');
+      }
+      const slug = (value: string) => String(value || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').slice(0, 40) || 'na';
+      const sellerKey = payrollData.sellerId || payrollData.sellerName;
+      const deterministicId = (payrollData.startDate && payrollData.endDate && payrollData.paymentType)
+        ? `payroll_${slug(operationalCompanyId)}_${slug(currentStoreId)}_${slug(sellerKey)}_${slug(payrollData.startDate)}_${slug(payrollData.endDate)}_${slug(payrollData.paymentType)}`
+        : null;
+      const payrollRef = deterministicId ? doc(db, 'payrollHistory', deterministicId) : doc(collection(db, 'payrollHistory'));
       const paidAt = payrollData.paidAt || new Date().toISOString();
-      await setDoc(newRef, cleanObject({ ...payrollData, id: newRef.id, paidAt, paidBy: currentUser.name, storeId: currentStoreId, companyId: operationalCompanyId }));
+      await runTransaction(db, async transaction => {
+        if (deterministicId) {
+          const existingSnap = await transaction.get(payrollRef);
+          if (existingSnap.exists()) {
+            throw new Error('Ya existe un pago registrado para esta persona, tipo y período. Si necesitas corregirlo, elimina primero el pago anterior del historial.');
+          }
+        }
+        transaction.set(payrollRef, cleanObject({ ...payrollData, totalToPay, id: payrollRef.id, paidAt, paidBy: currentUser.name, storeId: currentStoreId, companyId: operationalCompanyId }));
+      });
   };
 
   const handleDeletePayroll = async (payrollId: string) => {
