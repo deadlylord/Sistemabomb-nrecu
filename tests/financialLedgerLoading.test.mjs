@@ -15,7 +15,7 @@ const fake = `
  const snap=ref=>({id:ref.path.split('/').at(-1),exists:()=>data.has(ref.path),data:()=>data.get(ref.path)});
  const rows=q=>{let docs=[...data].filter(([path])=>path.startsWith(q.source.path+'/')&&!path.slice(q.source.path.length+1).includes('/')).map(([path])=>snap({path}));for(const c of q.constraints){if(c.type==='where')docs=docs.filter(d=>d.data()[c.field]===c.value);if(c.type==='order')docs.sort((a,b)=>(c.direction==='desc'?-1:1)*((a.data()[c.field]||0)-(b.data()[c.field]||0)));if(c.type==='cursor')docs=docs.slice(docs.findIndex(d=>d.id===c.value.id)+1);if(c.type==='limit')docs=docs.slice(0,c.value)}return {docs,size:docs.length,docChanges:()=>docs.map(doc=>({type:'added',doc}))}};
  export const getDoc=async ref=>snap(ref),getDocs=async q=>{requests.push(q);return rows(q)};export const sum=field=>field;export const getAggregateFromServer=async()=>({data:()=>({amount:0})});
- export const onSnapshot=(q,apply)=>{const c={q,closed:false,emit:()=>{if(!c.closed)apply(q.source?rows(q):snap(q))}};connections.push(c);queueMicrotask(c.emit);return()=>{c.closed=true}};
+ export const onSnapshot=(q,maybeOptions,maybeApply)=>{const apply=typeof maybeOptions==='function'?maybeOptions:maybeApply;const c={q,closed:false,emit:()=>{if(!c.closed)apply(q.source?rows(q):snap(q))}};connections.push(c);queueMicrotask(c.emit);return()=>{c.closed=true}};
 `;
 async function withHook(indexed,run){
  const dir=await mkdtemp(fileURLToPath(new URL('./.ledger-load-',import.meta.url)));

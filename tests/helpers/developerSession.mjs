@@ -26,7 +26,7 @@ export async function developerSession({browser=false,summaries=false,verified=t
       export const addDoc=async(ref,data)=>{writes.push({ref,data});return{id:'generated'}};
       export const setDoc=async(ref,data)=>{${operationalWrites ? 'writes.push({ref,data});' : "throw Error('unexpected write')"}}, updateDoc=setDoc, deleteDoc=setDoc;
       export const writeBatch=()=>({update:setDoc,set:setDoc,delete:setDoc,commit:async()=>{}});
-      export const runTransaction=async()=>{throw Error('unexpected transaction')};
+      export const runTransaction=async(_,callback)=>{${operationalWrites ? 'const pending=[];const res=await callback({get:async ref=>snapshot(ref),set:(ref,data)=>pending.push({ref,data}),update:(ref,data)=>pending.push({ref,data}),delete:ref=>pending.push({ref,data:undefined})});writes.push(...pending);return res;' : "throw Error('unexpected transaction')"}};
       export const increment=value=>value, arrayUnion=(...v)=>v, deleteField=()=>{};
     `}));
     b.onResolve({filter:/^screen-state$/},()=>({path:'state',namespace:'screen-state'}));
