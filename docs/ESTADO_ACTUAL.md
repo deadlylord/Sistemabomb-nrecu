@@ -1,10 +1,45 @@
 # Vestika POS — Estado operativo y decisiones
 
+**Actualizado:** 2026-12-26. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
+
+## Fase 2 — Integridad de dinero, stock y concurrencia comercial en staging (`1.1.239`)
+
+- **Sincronización y aislamiento de ramas:** rama `feat/fase-2-integridad-comercial` sincronizada con `origin/staging` (`343b3e0`, `1.1.233`), preservando los cambios de diciembre 18–19 en `staging`. `origin/main` permanece intacta en `2dac802` (`1.1.238`), motivo por el cual la versión de Fase 2 en `staging` salta a `1.1.239` (numeración única global entre ramas para evitar colisiones en integraciones futuras). No se modificó `main` ni Firebase de producción (`factura2-6e811`).
+- **Bloques implementados (2.1–2.5 + correcciones de auditoría independiente):**
+  1. **Ventas y bonos regalo (`d743f91`):** vuelto real en `PaymentModal.tsx` sin persistir `tenderedAmount`; `surchargePercent` normalizado a fracción decimal (`0–1`) en `services/saleEditTotals.ts`; validación consolidada de bonos, emisión unitaria con `companyId` y suma de pagos verificada tras idempotencia en `handleProcessSale`; `handleUpdateSale`, `handleDeleteSale` y `handleDeleteVoucher` migrados a `runTransaction` (con limpieza auditada de `trans_auto_*` cuando corresponde y bloqueo de borrado de bonos ya redimidos o facturas mixtas).
+  2. **Apartados y cambios (`16bbe26`):** `PaymentMethod.Bono` filtrado en apartados; bloqueo de concurrencia `layawaysInFlight`; `handleCreateLayaway`, `handleAddPaymentToLayaway`, `handleUpdateLayaway`, `handleDeleteLayaway` y `handleApproveIncident` endurecidos en transacciones; bloqueo de campos en `EditExchangeIncidentModal.tsx` cuando `status === CAMBIO_PROCESADO`.
+  3. **Inventario, conteos, traslados y bodega (`d4c415a`):** `systemSnapshot` en `StockTake`; conteos aplicados por delta en `runTransaction` (tope ≤200 ajustes y ≤400 lecturas por lote en paralelo); `revertInventoryTransfer` transaccional reutilizado en traslados y novedades; guardias de `warehouseUnitsSent` en compras; reversión de `purchaseMove` en `functions/src/warehouse.mjs` limpia `purchaseDispatches` y restablece `warehouseUnitsSent: 0`; `isDisabled` excluido en `functions/src/businessSummary.mjs` y `ownedInventoryUnits` usado en `InventoryView.tsx`.
+  4. **Conciliación y balances (`154e728`):** fecha `America/Bogota` y hora de Bogotá en `dailySystemTotals`; mapeo de los 8 `PaymentMethod`; exclusión de novedades no aprobadas en UI y `functions/src/businessSummary.mjs`; exclusión mutua transaccional entre `daily_auto_*`, `trans_auto_*` y `range_siste_*`; separación de 4 saldos (`cash`, `qr`, `addi`, `sistecredito`) en `globalStoreSummaries`; validación de `cruceAmount`; eliminación del botón duplicado `EXP`.
+  5. **Nómina, comisiones y roles admin (`6ffac4f`):** `PayrollView.tsx` congela `sellerId`/`startDate`/`endDate` y bloquea totales negativos; `handleSavePayroll` exige permiso, usa ID determinístico idempotente en `runTransaction` (sin auto-registrar en `financialRecords`); `ChristmasCommissionsView.tsx` aislado por empresa/sede incluyendo apartados completados; `SmartAccountantView.tsx` exige `r.amount < 0`; unificación de verificación admin en `DashboardView`, `InventoryView`, `PosView`, `SettingsView` y `ChristmasCommissionsView`.
+- **Auditorías independientes (`vestika-negocio` y `vestika-qa`) y correcciones (`6910c3c`, `a2ce049`, `5c7753c`):**
+  - Captura de `systemSnapshot` corregida por referencia al contar (sin mezclar `initialCounts` nuevos con borradores viejos).
+  - `handleUpdateIncident` (`PRODUCT_EXCHANGE`), `handleUpdateLayaway` y `handleUpdateSale` protegidos con transacciones y verificación de divergencia concurrente; `EditLayawayModal.tsx` espera confirmación antes de cerrar; `handleUpdateSale` bloquea mutaciones de pagos con bono.
+  - `services/tenantWrites.ts` permite actualizar `stockTakes` (`isApplied: true`) y ventas/apartados sin aumentar cantidades cuando un producto histórico ya fue eliminado.
+  - `handleDeleteSale` evita escanear `giftVouchers` en ventas sin bonos, usa consultas focalizadas por `saleId`/`code`, hace lectura puntual si falta `knownSale` y preserva `status: 'cancelled'` al restaurar saldo; `handleDeleteVoucher` limpia `trans_auto_*` en facturas exclusivas de 1 bono.
+  - `revertInventoryTransfer` retorna booleano, exige `TRASLADO_COMPLETADO` cuando proviene de novedad y valida coincidencia de nombre en fallback; ramas 2/3 de `handleDeleteIncident` protegidas por permisos y `assertTenantData`.
+  - `handleSavePayroll` normaliza diacríticos (`NFD`) con hash FNV-1a corto (`<= 128` chars) evitando colisiones por tildes.
+  - `FinancialReconciliationView.tsx` usa hora `America/Bogota`, redondeo a 2 decimales, tolerancia `> 0.1`, bloqueo `saveInFlightRef` en `syncAllMismatches`/`range_siste_`, exclusión mutua transaccional y etiquetas `Sistecrédito`; `peer.qr` alineado entre `FinancialReconciliationView.tsx`, `functions/src/financialProjection.mjs` y `functions/src/onlineFinancialLedger.mjs`.
+  - `isUserTenantAdministrator` (`services/tenantIdentity.ts`) excluye `isPlatformRole(role)` y valida `isDisabled` y `companyId` incluso cuando `stores.length === 0`.
+  - Compatibilidad con `origin/staging` (`1.1.233`): encadenamiento opcional en `snapshot.metadata` (`App.tsx:699`), props opcionales con valores seguros (`PurchasesView.tsx`) y actualización de fixtures (`preOrder`, `storeCollection`, `dashboardInventorySummary`/`developerSession`, `financialLedgerLoading`).
+- **Verificación ejecutada (código de producción `a2ce049` + fixtures `5c7753c`):**
+  - `npm run lint` (`tsc --noEmit`): `exit=0` (`41 s`, `0` errores).
+  - `npm run build` (estilos + Vite): `exit=0` (`22 s`, `✓ built in 15.44s`).
+  - `TZ=America/Bogota npm run test:performance`: `exit=0` (`83 s`, `500/500` aprobados, `0` fallos).
+  - `npm run test:staging:emulator`: `exit=0` (`82 s`, `63/63` aprobados, `0` fallos, **`0` advertencias de `maximum of 1000 expressions`**).
+- **Decisiones comerciales/contables (Regla #10) pendientes de aprobación explícita de Carlos (sin cambios silenciosos):**
+  1. Vínculo automático Nómina → Conciliación (`financialRecords`) vs casilla opcional para evitar duplicar egresos manuales.
+  2. Costo de mercancía (COGS) proporcional en apartados vs al completarse el pago.
+  3. Diferimiento contable de ingresos por venta de bonos regalo (emisión vs redención).
+  4. Habilitar o no a futuro redención transaccional completa de bonos regalo dentro de apartados.
+  5. Cierres de Addi y Sistecrédito guardados con `accountType: 'qr'` (y pestañas `cash`/`qr`) vs separar cuentas y pestañas propias (`addi`/`sistecredito`).
+  6. Criterio único para valorar productos `isDisabled: true` con stock remanente (`businessSummary.mjs` los excluye; `DashboardView`/`SmartAccountantView` suman `ownedInventoryUnits`).
+  7. Confirmación de la eliminación del botón duplicado `EXP` (`handleExportCategoryToAccounting`) en Conciliación.
+  8. Redención de bonos regalo restringida a la misma sede emisora (`App.tsx`).
+- **Despliegue remoto pendiente en Firebase `vestika-staging` (desde el equipo local de Carlos con Firebase CLI autenticado):** además de reglas, Storage y funciones de Fase 1, Fase 2 actualizó `functions/src/warehouse.mjs`, `functions/src/businessSummary.mjs`, `functions/src/financialProjection.mjs` y `functions/src/onlineFinancialLedger.mjs`. Usar exclusivamente `--config firebase.staging.json --project vestika-staging`.
+
 ## 2026-12-19 — CEO Center 1.1.233 en staging
 
 Se integraron los cuatro cambios de main conservando los controles de seguridad y los borradores de staging. Al activar CEO Center, el administrador usa el mismo catálogo por sede que Compras. La suscripción de ventas informa el estado por sede sin una consulta adicional. Los filtros locales no cambian la suscripción. Cambiar de sede puede leer el historial de la sede seleccionada. La información de caché pendiente de confirmación no habilita recomendaciones. En una sola sede se advierte si hay stock alterno. El cálculo de traslado requiere la vista consolidada. No se incluyen unidades de bodega en el stock de piso. Ventas lentas ordena por costo de las existencias sin ventas positivas en el período, con un máximo de 15 referencias.
-
-**Actualizado:** 2026-12-18. Este documento distingue hechos verificados del repositorio y reportes históricos de Carlos. **No constituye una auditoría de producción ni certifica que un error siga abierto.**
 
 ## Catálogo móvil del POS — 1.1.232
 
