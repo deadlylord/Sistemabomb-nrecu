@@ -696,7 +696,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         setGlobalInventoryForSearch(storeIds.flatMap(id => inventoryByStoreRef.current.get(id) || []));
         if (currentStoreIdRef.current === storeId) setInventory(storeInventory);
       }
-      updateStockStatus(storeId, snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites ? 'unconfirmed' : 'ready');
+      updateStockStatus(storeId, snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites ? 'unconfirmed' : 'ready');
     }, error => {
       liveInventoryStoresRef.current.delete(storeId);
       updateStockStatus(storeId, 'error');

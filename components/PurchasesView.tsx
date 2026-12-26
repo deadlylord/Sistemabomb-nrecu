@@ -17,11 +17,11 @@ interface PurchasesViewProps {
   purchases: Purchase[];
   inventory: Product[];
   allInventoryForSearch?: Product[];
-  stockInventory: Product[];
-  stockStores: Store[];
-  stockCompanyId: string;
-  stockStates: ReadonlyMap<string, PurchaseStockSourceState>;
-  showWarehouseStock: boolean;
+  stockInventory?: Product[];
+  stockStores?: Store[];
+  stockCompanyId?: string;
+  stockStates?: ReadonlyMap<string, PurchaseStockSourceState>;
+  showWarehouseStock?: boolean;
   categories: Category[];
   stores: Store[];
   currentStoreId: string;
@@ -91,7 +91,7 @@ const PurchaseBatchStock: React.FC<{ row: PurchaseStockLine; showWarehouse: bool
   </div>;
 };
 
-const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchases, inventory, allInventoryForSearch, stockInventory, stockStores, stockCompanyId, stockStates, showWarehouseStock, categories, stores, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
+const PurchasesView: React.FC<PurchasesViewProps> = ({ warehouseAccess, purchases, inventory, allInventoryForSearch, categories, stores, stockInventory = inventory, stockStores = stores, stockCompanyId = '', stockStates = new Map(), showWarehouseStock = false, currentStoreId, onMultiStorePurchase, onUpdatePurchase, onDeletePurchase, onUpdateProduct, onLoadFullHistory, isFullHistoryLoaded }) => {
   const draftCompanyId = warehouseAccess?.companyId || stores.find(s => s.id === currentStoreId)?.companyId || stores[0]?.companyId || 'default';
   const batchDraftKey = purchaseBatchDraftKey(draftCompanyId, warehouseAccess?.userId);
   const initialDraft = useRef(loadPurchaseBatchDraft(batchDraftKey, stores, currentStoreId));

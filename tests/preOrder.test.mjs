@@ -37,7 +37,7 @@ function databaseScope() {
   const scope={db:{},currentStoreId:'store',operationalCompanyId:'company',currentUser:{name:'Vendedor'},activeCart:cart,operationContextRef:{current:'scope'},
     doc:(...args)=>args.length===1?{path:`${args[0]}/${++nextId}`,id:String(nextId)}:{path:`${args[1]}/${args[2]}`,id:args[2]},
     collection:(_,name)=>name, increment:inc=>({inc}),arrayUnion:union=>({union}),cleanObject:x=>x,handleClearCart:()=>{},
-    alert:message=>{throw Error(message)},ProductChangeType:{LAYAWAY_RESERVED:'reserve',PRE_ORDER_FULFILLED:'received'},
+    alert:message=>{throw Error(message)},ProductChangeType:{LAYAWAY_RESERVED:'reserve',PRE_ORDER_FULFILLED:'received'},PaymentMethod:{Bono:'Bono de Regalo',Efectivo:'Efectivo'},layawaysInFlight:{current:new Set()},assertTenantData:()=>{},visibleStoreIds:new Set(['store']),formatCOP:String,
     setSaleForReceipt:()=>{},setShowReceiptModal:()=>{},
     updateDoc:async(ref,data)=>apply(ref,data),
     runTransaction:async(_,callback)=>{pending.length=0;await callback({get:async ref=>({id:ref.id,exists:()=>rows.has(ref.path),data:()=>structuredClone(rows.get(ref.path))}),set:(ref,data)=>pending.push([ref,data]),update:(ref,data)=>pending.push([ref,data])});for(const [ref,data]of pending)apply(ref,data);},
