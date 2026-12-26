@@ -40,15 +40,25 @@ test('editing a sale records one signed stock movement per changed product', asy
   const { code } = await transform(section, { loader: 'ts' });
   const writes = [];
   let nextId = 0;
+  const item = (id, quantity) => ({ id, name: `Producto ${id}`, quantity, price: 10 });
+  const records = new Map([
+    ['sales/sale', { id: 'sale', invoiceNumber: 7, storeId: 's', companyId: 'c', items: [item('p', 1), item('q', 2)] }],
+    ['inventory/p', { id: 'p', storeId: 's', companyId: 'c', stock: 5 }],
+    ['inventory/q', { id: 'q', storeId: 's', companyId: 'c', stock: 5 }],
+  ]);
   const scope = {
-    summaryInventoryMode: false, currentUser: { name: 'Admin' }, inventory: [{ id: 'p' }, { id: 'q' }], globalInventoryForSearch: [], giftVouchers: [],
+    operationalCompanyId: 'c', visibleStoreIds: new Set(['s']), assertTenantData: () => {},
+    currentUser: { name: 'Admin' }, giftVouchers: [],
     ProductChangeType: T, PaymentMethod: {}, cleanObject: value => value, increment: value => ({ increment: value }),
-    db: {}, collection: (_, name) => name,
+    db: {}, collection: (_, name) => name, query: () => ({}), where: () => ({}), getDocs: async () => ({ docs: [] }),
     doc: (...args) => args.length === 1 ? { path: `${args[0]}/log-${++nextId}`, id: `log-${nextId}` } : { path: `${args[1]}/${args[2]}`, id: args[2] },
-    writeBatch: () => ({ update: (ref, data) => writes.push({ op: 'update', path: ref.path, data }), set: (ref, data) => writes.push({ op: 'set', path: ref.path, data }), commit: async () => {} }),
+    runTransaction: async (_, callback) => callback({
+      get: async ref => ({ exists: () => records.has(ref.path), data: () => structuredClone(records.get(ref.path)) }),
+      update: (ref, data) => writes.push({ op: 'update', path: ref.path, data }),
+      set: (ref, data) => writes.push({ op: 'set', path: ref.path, data }),
+    }),
   };
   const handleUpdateSale = new Function('scope', `with (scope) { ${code}; return handleUpdateSale; }`)(scope);
-  const item = (id, quantity) => ({ id, name: `Producto ${id}`, quantity, price: 10 });
   await handleUpdateSale({ id: 'sale', invoiceNumber: 7, storeId: 's', items: [item('p', 2), item('q', 1)] }, { id: 'sale', invoiceNumber: 7, storeId: 's', items: [item('p', 1), item('q', 2)] });
   const logs = writes.filter(write => write.op === 'set' && write.path.startsWith('productHistory/')).map(write => write.data);
   assert.deepEqual(logs.map(entry => [entry.productId, entry.stockDelta]).sort(), [['p', -1], ['q', 1]]);

@@ -1,4 +1,5 @@
 import { ownedInventoryUnits } from '../services/inventoryOwnership';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
 import { useViewFilter } from '../services/viewFilters';
 import { analyticsScope, selectAnalyticsRows } from '../services/analyticsScope';
 import { getInventoryCategorySummary } from '../services/inventoryCategories';
@@ -76,8 +77,10 @@ const InventoryView: React.FC<InventoryViewProps> = ({ companyId, inventory: raw
   const [searchTerm, setSearchTerm] = useViewFilter('InventoryView:searchTerm', '');
   const searchInputRef = useRef<HTMLInputElement>(null);
   
-  const adminRole = useMemo(() => roles.find(r => r.name === 'Administrator'), [roles]);
-  const isAdmin = useMemo(() => currentUser.roleId === adminRole?.id, [currentUser, adminRole]);
+  const isAdmin = useMemo(
+    () => isUserTenantAdministrator(currentUser, roles, stores, companyId),
+    [currentUser, roles, stores, companyId]
+  );
   const [filterCategoryId, setFilterCategoryId] = useViewFilter('InventoryView:filterCategoryId', '');
   const [filterVelocity, setFilterVelocity] = useViewFilter('InventoryView:filterVelocity', '');
   const [historyModalProduct, setHistoryModalProduct] = useState<Product | null>(null);
@@ -128,10 +131,10 @@ const InventoryView: React.FC<InventoryViewProps> = ({ companyId, inventory: raw
 
   const handleBulkDiscontinue = async () => {
     const selectedList = inventory.filter(p => selectedIds.has(p.id));
-    const productsWithStock = selectedList.filter(p => !p.isDisabled && p.stock > 0);
+    const productsWithStock = selectedList.filter(p => !p.isDisabled && ownedInventoryUnits(p) > 0);
     
     if (productsWithStock.length > 0) {
-        alert(`No se pueden descontinuar ${productsWithStock.length} productos porque aún tienen stock disponible. Por favor, desmárcalos o ajusta su stock a cero.`);
+        alert(`No se pueden descontinuar ${productsWithStock.length} productos porque aún tienen stock disponible (tienda o bodega). Por favor, desmárcalos o ajusta su stock a cero.`);
         return;
     }
 
@@ -157,7 +160,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({ companyId, inventory: raw
   };
 
   const inconsistentProducts = useMemo(() => {
-    return inventory.filter(p => p.isDisabled && p.stock > 0);
+    return inventory.filter(p => p.isDisabled && ownedInventoryUnits(p) > 0);
   }, [inventory]);
 
   const requestSort = (key: SortConfig['key']) => {

@@ -177,6 +177,8 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
       }
   };
   
+  const isProcessed = incident.status === IncidentStatus.CAMBIO_PROCESADO;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
@@ -185,41 +187,60 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
       alert("El número de celular debe tener exactamente 10 dígitos.");
       return;
     }
-    const surplusPaidAmount = parseFloat(manualSurplus) || 0;
-    if (surplusPaidAmount > 0 && !surplusPaymentMethod) {
-      alert('Selecciona un método de pago para el excedente.');
-      return;
-    }
-    if (surplusPaidAmount > 0 && (isNaN(surplusPaidAmount) || surplusPaidAmount <= 0)) {
-      alert('Ingresa un valor de excedente válido.');
-      return;
-    }
 
-    if (takenItems.some(item => !Number.isFinite(item.price) || item.price < 0) || Math.abs((Number(manualSurplus) || 0) - Math.max(0, difference)) > 0.01) {
-      alert('El excedente debe coincidir con la diferencia. Ajusta el precio cobrado de las prendas a llevar.');
-      return;
-    }
-    const { adjustmentAmount: oldAdjustment, paymentMethod: oldPaymentMethod, ...restOfIncident } = incident;
-
-    const updatedIncident: Incident = {
-        ...restOfIncident,
+    let updatedIncident: Incident;
+    if (isProcessed) {
+      updatedIncident = {
+        ...incident,
         description,
         createdAt: new Date(createdAt).toISOString(),
-        originalSaleId: originalSale ? originalSale.id : (incident.originalSaleId || ''),
-        originalSaleInvoiceNumber,
-        returnedItems,
-        takenItems,
         customerName: toTitleCase(customerName),
         customerPhone,
-        status,
-    };
-
-    if (surplusPaidAmount > 0 && surplusPaymentMethod) {
-        updatedIncident.adjustmentAmount = surplusPaidAmount;
-        updatedIncident.paymentMethod = surplusPaymentMethod;
+        status: incident.status,
+        returnedItems: incident.returnedItems,
+        takenItems: incident.takenItems,
+        adjustmentAmount: incident.adjustmentAmount,
+        paymentMethod: incident.paymentMethod,
+        originalSaleId: incident.originalSaleId,
+        originalSaleInvoiceNumber: incident.originalSaleInvoiceNumber,
+      };
     } else {
-        updatedIncident.adjustmentAmount = 0;
-        updatedIncident.paymentMethod = undefined;
+      const surplusPaidAmount = parseFloat(manualSurplus) || 0;
+      if (surplusPaidAmount > 0 && !surplusPaymentMethod) {
+        alert('Selecciona un método de pago para el excedente.');
+        return;
+      }
+      if (surplusPaidAmount > 0 && (isNaN(surplusPaidAmount) || surplusPaidAmount <= 0)) {
+        alert('Ingresa un valor de excedente válido.');
+        return;
+      }
+
+      if (takenItems.some(item => !Number.isFinite(item.price) || item.price < 0) || Math.abs((Number(manualSurplus) || 0) - Math.max(0, difference)) > 0.01) {
+        alert('El excedente debe coincidir con la diferencia. Ajusta el precio cobrado de las prendas a llevar.');
+        return;
+      }
+      const { adjustmentAmount: _oldAdjustment, paymentMethod: _oldPaymentMethod, ...restOfIncident } = incident;
+
+      updatedIncident = {
+          ...restOfIncident,
+          description,
+          createdAt: new Date(createdAt).toISOString(),
+          originalSaleId: originalSale ? originalSale.id : (incident.originalSaleId || ''),
+          originalSaleInvoiceNumber,
+          returnedItems,
+          takenItems,
+          customerName: toTitleCase(customerName),
+          customerPhone,
+          status,
+      };
+
+      if (surplusPaidAmount > 0 && surplusPaymentMethod) {
+          updatedIncident.adjustmentAmount = surplusPaidAmount;
+          updatedIncident.paymentMethod = surplusPaymentMethod;
+      } else {
+          updatedIncident.adjustmentAmount = 0;
+          updatedIncident.paymentMethod = undefined;
+      }
     }
     
     setIsSaving(true);
@@ -243,15 +264,21 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
         <form onSubmit={handleSubmit} id="edit-exchange-form" className="flex-grow overflow-y-auto pr-2 space-y-4">
             <div className="space-y-3 bg-gray-100 dark:bg-gray-800 p-3 rounded-lg">
                 <h4 className="font-bold">Detalles del Cambio</h4>
+                {isProcessed && (
+                    <p role="status" className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 rounded-md p-2">
+                        Cambio ya aprobado: las prendas y montos están bloqueados para mantener la integridad del inventario y la factura.
+                    </p>
+                )}
                 <input 
                   type="text" 
                   value={originalSaleInvoiceNumber} 
                   onChange={e => setOriginalSaleInvoiceNumber(e.target.value)} 
                   placeholder="Número de Factura Original" 
-                  className="w-full bg-white dark:bg-primary p-2 rounded-md font-semibold text-slate-800 dark:text-slate-100 border border-gray-300 dark:border-gray-700" 
+                  disabled={isProcessed}
+                  className="w-full bg-white dark:bg-primary p-2 rounded-md font-semibold text-slate-800 dark:text-slate-100 border border-gray-300 dark:border-gray-700 disabled:opacity-60 disabled:cursor-not-allowed" 
                   required 
                 />
-                {!originalSale && originalSaleInvoiceNumber && (
+                {!originalSale && originalSaleInvoiceNumber && !isProcessed && (
                     <p className="text-amber-500 dark:text-amber-400 text-[11px] font-semibold px-1">
                         Nota: La factura #{originalSaleInvoiceNumber} no se encuentra cargada en la lista local actual, pero se conservan las prendas registradas y puedes corregir montos y método de pago libremente.
                     </p>
@@ -273,12 +300,13 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                       maxLength={10} 
                     />
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <fieldset disabled={isProcessed} className="grid grid-cols-1 md:grid-cols-2 gap-4 disabled:opacity-60">
                    {/* Returned Items */}
                    <div className="bg-white/50 dark:bg-primary/50 p-2 rounded-md">
                        <h5 className="font-semibold text-sm mb-2">Prendas a Devolver</h5>
                        {originalSale ? (
                            <select 
+                             disabled={isProcessed}
                              className="w-full p-1.5 rounded-md mb-2 text-sm bg-white dark:bg-primary text-slate-800 dark:text-slate-100 border border-gray-300 dark:border-gray-700" 
                              onChange={e => {
                                const found = originalSale.items.find(i => i.id === e.target.value);
@@ -303,11 +331,12 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                                        <input 
                                          type="number" 
                                          value={item.quantity} 
+                                         disabled={isProcessed}
                                          onChange={e => updateItemQuantity(returnedItems, setReturnedItems, item.productId, parseInt(e.target.value))} 
                                          className="w-10 text-center bg-white dark:bg-primary text-slate-800 dark:text-slate-100 rounded border border-gray-200 dark:border-gray-700 py-0.5"
                                          min="1"
                                        />
-                                       <button type="button" onClick={() => updateItemQuantity(returnedItems, setReturnedItems, item.productId, 0)} className="ml-1">
+                                       <button type="button" disabled={isProcessed} onClick={() => updateItemQuantity(returnedItems, setReturnedItems, item.productId, 0)} className="ml-1 disabled:opacity-40">
                                            <TrashIcon className="w-3.5 h-3.5 text-red-500 hover:scale-110 transition-transform" />
                                        </button>
                                    </div>
@@ -322,6 +351,7 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                           <input 
                             type="text" 
                             value={takenItemSearch} 
+                            disabled={isProcessed}
                             onChange={e => setTakenItemSearch(e.target.value)} 
                             onFocus={() => setShowSuggestions(true)} 
                             onBlur={() => setTimeout(() => setShowSuggestions(false), 200)} 
@@ -329,12 +359,12 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                             className="w-full p-1.5 pl-8 pr-8 rounded-md text-sm bg-white dark:bg-primary border border-gray-300 dark:border-gray-700 text-slate-800 dark:text-slate-100" 
                           />
                           <SearchIcon className="absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                          {takenItemSearch && (
+                          {takenItemSearch && !isProcessed && (
                             <button type="button" onClick={() => setTakenItemSearch('')} className="absolute top-0 right-0 inline-flex items-center justify-center h-full w-8 text-gray-500">
                                 <CrossIcon className="w-4 h-4" />
                             </button>
                           )}
-                          {showSuggestions && suggestedTakenItems.length > 0 && (
+                          {showSuggestions && !isProcessed && suggestedTakenItems.length > 0 && (
                             <ul className="absolute z-10 w-full mt-1 bg-white dark:bg-gray-900 border rounded-md shadow-lg max-h-40 overflow-y-auto">
                               {suggestedTakenItems.map(p => (
                                 <li 
@@ -362,11 +392,12 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                                        <input 
                                          type="number" 
                                          value={item.quantity} 
+                                         disabled={isProcessed}
                                          onChange={e => updateItemQuantity(takenItems, setTakenItems, item.productId, parseInt(e.target.value))} 
                                          className="w-10 text-center bg-white dark:bg-primary text-slate-800 dark:text-slate-100 rounded border border-gray-200 dark:border-gray-700 py-0.5"
                                          min="1"
                                        />
-                                       <button type="button" onClick={() => updateItemQuantity(takenItems, setTakenItems, item.productId, 0)} className="ml-1">
+                                       <button type="button" disabled={isProcessed} onClick={() => updateItemQuantity(takenItems, setTakenItems, item.productId, 0)} className="ml-1 disabled:opacity-40">
                                            <TrashIcon className="w-3.5 h-3.5 text-red-500 hover:scale-110 transition-transform" />
                                        </button>
                                    </div>
@@ -374,7 +405,7 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                            ))}
                        </div>
                    </div>
-                </div>
+                </fieldset>
                 <div className="mt-2 p-2 rounded-md text-center font-bold bg-gray-200 dark:bg-gray-900 text-slate-800 dark:text-slate-100">
                    <p>Total Devuelto: <span className="text-red-500">{formatCOP(returnedTotal)}</span></p>
                    <p>Total a Llevar: <span className="text-green-500">{formatCOP(takenTotal)}</span></p>
@@ -387,8 +418,9 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                                      id="manualSurplus" 
                                      type="number" 
                                      value={manualSurplus} 
+                                     disabled={isProcessed}
                                      onChange={e => setManualSurplus(e.target.value)} 
-                                     className="w-32 bg-white dark:bg-primary p-1 rounded-md text-center font-bold text-red-500 border border-gray-300 dark:border-gray-600 focus:ring-accent focus:border-accent outline-none" 
+                                     className="w-32 bg-white dark:bg-primary p-1 rounded-md text-center font-bold text-red-500 border border-gray-300 dark:border-gray-600 focus:ring-accent focus:border-accent outline-none disabled:opacity-60 disabled:cursor-not-allowed" 
                                      min="0" 
                                      step="1000" 
                                    />
@@ -398,9 +430,10 @@ const EditExchangeIncidentModal: React.FC<EditExchangeIncidentModalProps> = ({
                                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Paga con:</label>
                                        <select 
                                          value={surplusPaymentMethod} 
+                                         disabled={isProcessed}
                                          onChange={e => setSurplusPaymentMethod(e.target.value as PaymentMethod)} 
-                                         className="ml-2 p-1 text-sm rounded bg-white dark:bg-primary text-slate-800 dark:text-slate-100 border border-gray-300 dark:border-gray-700 focus:ring-accent focus:border-accent outline-none" 
-                                         required
+                                         className="ml-2 p-1 text-sm rounded bg-white dark:bg-primary text-slate-800 dark:text-slate-100 border border-gray-300 dark:border-gray-700 focus:ring-accent focus:border-accent outline-none disabled:opacity-60 disabled:cursor-not-allowed" 
+                                         required={!isProcessed}
                                        >
                                            <option value="" disabled>Método de Pago</option>
                                            {Object.values(PaymentMethod).map(method => (

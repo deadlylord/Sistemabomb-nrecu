@@ -385,6 +385,7 @@ export interface StockTake {
   cashBase?: number | null;
   isApplied?: boolean;
   productCounts?: Record<string, number>;
+  systemSnapshot?: Record<string, number>;
   verification: {
     categoryId: string;
     categoryName: string;

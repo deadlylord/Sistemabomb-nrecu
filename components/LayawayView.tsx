@@ -51,7 +51,7 @@ const LayawayCard: React.FC<{
   const timing = getLayawayTiming(layaway, now);
   const isPending = layaway.status === 'active' || layaway.status === 'pre-order';
 
-  const handleAddPayment = () => {
+  const handleAddPayment = async () => {
     const amount = parseFloat(paymentAmount);
     if (isNaN(amount) || amount <= 0) {
       alert("Por favor, ingresa un monto válido.");
@@ -61,15 +61,23 @@ const LayawayCard: React.FC<{
       alert("Por favor, selecciona un método de pago.");
       return;
     }
+    if (paymentMethod === PaymentMethod.Bono) {
+      alert("Los bonos de regalo no se pueden usar directamente en apartados.");
+      return;
+    }
     if (!paymentSeller) {
       alert("Por favor, selecciona un vendedor.");
       return;
     }
-    onAddPayment(layaway.id, amount, paymentMethod, paymentSeller);
-    setIsPaymentModalOpen(false);
-    setPaymentAmount('');
-    setPaymentMethod('');
-    setPaymentSeller('');
+    try {
+      await onAddPayment(layaway.id, amount, paymentMethod, paymentSeller);
+      setIsPaymentModalOpen(false);
+      setPaymentAmount('');
+      setPaymentMethod('');
+      setPaymentSeller('');
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "No se pudo registrar el abono.");
+    }
   }
 
   const statusClasses = {
@@ -242,7 +250,7 @@ const LayawayCard: React.FC<{
                             required
                         >
                             <option value="" disabled>Selecciona un método</option>
-                            {Object.values(PaymentMethod).map(method => <option key={method} value={method}>{method}</option>)}
+                            {Object.values(PaymentMethod).filter(m => m !== PaymentMethod.Bono).map(method => <option key={method} value={method}>{method}</option>)}
                         </select>
                     </div>
                 </div>

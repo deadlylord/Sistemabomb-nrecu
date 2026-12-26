@@ -13,7 +13,7 @@ export function adjustedSalePayment<T extends EditableSalePayment>(payment: T, a
   if (surcharge !== undefined && ('baseAmount' in payment || 'surchargeAmount' in payment || surcharge > 0)) {
     updated.baseAmount = round(amount - surcharge);
     updated.surchargeAmount = round(surcharge);
-    updated.surchargePercent = updated.baseAmount > 0 ? surcharge / updated.baseAmount * 100 : 0;
+    updated.surchargePercent = updated.baseAmount > 0 ? surcharge / updated.baseAmount : 0;
   } else if (amount !== payment.amount && ('baseAmount' in payment || 'surchargeAmount' in payment)) {
     const oldSurcharge = Number(payment.surchargeAmount) || 0;
     const ratio = payment.amount > 0 ? oldSurcharge / payment.amount : 0;

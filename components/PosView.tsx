@@ -1,4 +1,5 @@
 import { useViewFilter } from '../services/viewFilters';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { DEFAULT_COMPANY_ID, Product, CartItem, PaymentMethod, HeldCart, Category, Seller, StockTake, Sale, DailyNote, CeoDailyNote, Layaway, View, Store, Incident, IncidentType, IncidentStatus, Role, Customer, Payment, Purchase, GiftVoucher } from '../types';
 import ProductGrid from './ProductGrid';
@@ -61,7 +62,7 @@ interface PosViewProps {
   onToggleProductVerification: (productId: string) => void;
   onClearVerifications: () => void;
   onSaveDetailedDraft: (categoryId: string, counts: Record<string, number>, systemSnapshot: Record<string, number>) => Promise<void>;
-  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>) => Promise<void>;
+  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   onUpdateStoreSettings: (updatedStore: Store) => Promise<void>;
   onOpenVerification: () => void;
   giftVouchers: GiftVoucher[];
@@ -257,8 +258,10 @@ const PosView: React.FC<PosViewProps> = (props) => {
     };
   }, [onClearVerifications]);
 
-  const adminRole = useMemo(() => props.roles.find(r => r.name === 'Administrator'), [props.roles]);
-  const isAdmin = useMemo(() => props.currentUser.roleId === adminRole?.id, [props.currentUser, adminRole]);
+  const isAdmin = useMemo(
+    () => isUserTenantAdministrator(props.currentUser, props.roles, props.stores, props.currentStore?.companyId),
+    [props.currentUser, props.roles, props.stores, props.currentStore?.companyId]
+  );
   
   const handleClearTransaction = () => {
     setPreOrderSelection(false);

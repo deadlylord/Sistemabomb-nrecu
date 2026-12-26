@@ -57,7 +57,7 @@ export function legacyLedgerBalances(records) {
       const impact = category.startsWith('cruce') || category.includes('préstamo') ? -record.amount : record.amount;
       peer.total += impact; peer.count++;
       if (record.accountType === 'cash') peer.cash += impact;
-      if (['qr', 'addi'].includes(record.accountType)) peer.qr += impact;
+      if (['qr', 'addi', 'sistecredito'].includes(record.accountType)) peer.qr += impact;
     }
   }
   const normalize = values => Object.fromEntries(Object.entries(values).filter(([, value]) => cents(value) !== 0).map(([key, value]) => [key, cents(value) / 100]));

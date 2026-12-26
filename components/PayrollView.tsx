@@ -20,7 +20,10 @@ interface PayrollViewProps {
 }
 
 interface PayrollResult {
+  sellerId?: string;
   sellerName: string;
+  startDate?: string;
+  endDate?: string;
   period: string;
   paymentType: 'nomina' | 'admin' | 'utilidad';
   baseSalary: number;
@@ -352,7 +355,10 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
         const totalToPay = adjustedBase + totals.totalCommissionAmount;
 
         setResult({
+            sellerId: isManualName ? undefined : (selectedSeller || undefined),
             sellerName: currentName,
+            startDate,
+            endDate,
             paymentType: 'nomina',
             period: `${new Date(startDate + 'T12:00:00').toLocaleDateString()} - ${new Date(endDate + 'T12:00:00').toLocaleDateString()}`,
             baseSalary: base,
@@ -372,7 +378,10 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
         }
 
         setResult({
+            sellerId: isManualName ? undefined : (selectedSeller || undefined),
             sellerName: currentName,
+            startDate,
+            endDate,
             paymentType: paymentType,
             period: `${new Date(startDate + 'T12:00:00').toLocaleDateString()} - ${new Date(endDate + 'T12:00:00').toLocaleDateString()}`,
             baseSalary: amount,
@@ -409,6 +418,10 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
   const handleRegisterPayment = async () => {
     if (result && !isSaving) {
       const finalTotal = result.totalToPay + totalBonuses - totalDeductions;
+      if (!Number.isFinite(finalTotal) || finalTotal < 0) {
+        alert('El total a pagar no puede ser negativo. Revisa las deducciones.');
+        return;
+      }
       const typeLabel = result.paymentType === 'nomina' ? 'nómina' : (result.paymentType === 'admin' ? 'salario administrativo' : 'pago de utilidades');
       const finalPaidAt = new Date(registrationDate + 'T12:00:00-05:00').toISOString();
 
@@ -431,6 +444,9 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
 
             const finalData = {
               ...result,
+              sellerId: result.sellerId,
+              startDate: result.startDate || startDate,
+              endDate: result.endDate || endDate,
               storeId: scope.storeId,
               companyId,
               totalToPay: finalTotal,
@@ -454,7 +470,7 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
             alert("Pago registrado correctamente.");
         } catch (error) {
             console.error("Error saving payroll:", error);
-            alert("Error al guardar el pago. Por favor intenta de nuevo.");
+            alert(error instanceof Error ? error.message : "Error al guardar el pago. Por favor intenta de nuevo.");
         } finally {
             setIsSaving(false);
         }

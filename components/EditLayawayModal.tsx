@@ -1,5 +1,5 @@
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Layaway, Seller, Product, PaymentMethod, CartItem, Payment } from '../types';
 import { formatCOP, toTitleCase, normalizeText } from '../constants';
@@ -11,7 +11,7 @@ interface EditLayawayModalProps {
   layaway: Layaway;
   sellers: Seller[];
   inventory: Product[];
-  onUpdateLayaway: (updatedLayaway: Layaway, originalLayaway: Layaway) => void;
+  onUpdateLayaway: (updatedLayaway: Layaway, originalLayaway: Layaway) => void | Promise<void>;
 }
 
 const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, layaway, sellers, inventory, onUpdateLayaway }) => {
@@ -31,6 +31,8 @@ const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, la
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [editingPrice, setEditingPrice] = useState<{id: string, value: string} | null>(null);
   const [amountInput, setAmountInput] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (layaway) {
@@ -155,8 +157,9 @@ const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, la
   };
 
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     if (formData.customerPhone.trim().length !== 10) {
       alert("El número de celular debe tener exactamente 10 dígitos.");
       return;
@@ -176,8 +179,17 @@ const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, la
         createdAt: new Date(createdAt).toISOString(),
         ...(status === 'pre-order' ? { description: formData.description || '' } : {})
     };
-    onUpdateLayaway(updatedLayaway, layaway);
-    onClose();
+    savingRef.current = true;
+    setIsSaving(true);
+    try {
+      await onUpdateLayaway(updatedLayaway, layaway);
+      onClose();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo actualizar el apartado.');
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
   };
   
   if (!isOpen) return null;
@@ -338,7 +350,7 @@ const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, la
                     <p className="text-xs font-semibold text-gray-400 uppercase">Agregar nuevo abono</p>
                     <input type="number" value={amountInput} onChange={e => setAmountInput(e.target.value)} className="w-full bg-white dark:bg-gray-800 p-2.5 rounded-lg font-bold text-lg border border-gray-300 dark:border-gray-700 outline-none focus:border-accent" placeholder="Monto a abonar"/>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {Object.values(PaymentMethod).map(m => (
+                      {Object.values(PaymentMethod).filter(m => m !== PaymentMethod.Bono).map(m => (
                         <button key={m} type="button" onClick={() => handleAddPayment(m)} className="p-2 bg-gray-200 dark:bg-gray-700 text-xs sm:text-sm font-semibold rounded-lg hover:bg-accent hover:text-white transition-colors">{m}</button>
                       ))}
                     </div>
@@ -359,11 +371,11 @@ const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, la
           
           {/* Footer Actions - Always Sticky / Visible */}
           <div data-testid="edit-layaway-mobile-actions" className="px-3 sm:px-6 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-gray-200 dark:border-gray-700 grid grid-cols-2 sm:flex sm:justify-end gap-2 sm:gap-3 shrink-0 bg-white dark:bg-secondary z-20 shadow-[0_-8px_24px_rgba(0,0,0,0.08)] sm:shadow-none">
-            <button type="button" onClick={onClose} className="w-full sm:w-auto px-3 sm:px-5 py-3 sm:py-2.5 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold rounded-xl hover:bg-gray-300 dark:hover:bg-gray-600 text-sm transition-colors">
+            <button type="button" onClick={onClose} disabled={isSaving} className="w-full sm:w-auto px-3 sm:px-5 py-3 sm:py-2.5 bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 font-bold rounded-xl hover:bg-gray-300 dark:hover:bg-gray-600 text-sm transition-colors disabled:opacity-60">
               Cancelar
             </button>
-            <button type="submit" className="w-full sm:w-auto px-3 sm:px-7 py-3 sm:py-2.5 bg-accent text-white font-bold rounded-xl hover:bg-accent-hover text-sm shadow-md transition-colors">
-              Guardar Cambios
+            <button type="submit" disabled={isSaving} className="w-full sm:w-auto px-3 sm:px-7 py-3 sm:py-2.5 bg-accent text-white font-bold rounded-xl hover:bg-accent-hover text-sm shadow-md transition-colors disabled:opacity-60">
+              {isSaving ? 'Guardando...' : 'Guardar Cambios'}
             </button>
           </div>
         </form>

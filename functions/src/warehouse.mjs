@@ -117,6 +117,7 @@ export async function warehouseOperation(db, auth, input) {
 
       const items = new Map();
       const dispatchRefs = [];
+      const reversedDispatchCleanup = [];
       if (action === 'purchaseMove') {
         const entries = input.entries;
         if (!Array.isArray(entries) || !entries.length || entries.length > 25 ||
@@ -138,6 +139,15 @@ export async function warehouseOperation(db, auth, input) {
         }
       } else {
         items.set(movement.productId, { units: movement.quantity });
+        if (action === 'reverse' && Array.isArray(original.data().purchaseIds) && original.data().purchaseIds.length > 0) {
+          for (const purchaseId of original.data().purchaseIds) {
+            if (!key(purchaseId)) continue;
+            const purchaseRef = db.collection('purchases').doc(purchaseId);
+            const dispatchRef = root.collection('purchaseDispatches').doc(purchaseId);
+            const [purchaseSnap, dispatchSnap] = await Promise.all([tx.get(purchaseRef), tx.get(dispatchRef)]);
+            reversedDispatchCleanup.push({ purchaseRef, purchaseSnap, dispatchRef, dispatchSnap });
+          }
+        }
       }
 
       const categories = new Map();
@@ -194,6 +204,12 @@ export async function warehouseOperation(db, auth, input) {
       for (const { ref, purchaseRef, quantity } of dispatchRefs) {
         tx.create(ref, { operationId: input.operationId, quantity, createdAt: now });
         tx.update(purchaseRef, { warehouseUnitsSent: quantity, warehouseSentAt: now });
+      }
+      for (const { purchaseRef, purchaseSnap, dispatchRef, dispatchSnap } of reversedDispatchCleanup) {
+        if (dispatchSnap.exists) tx.delete(dispatchRef);
+        if (purchaseSnap.exists && ownsLegacy(purchaseSnap.data(), companyId, storeId)) {
+          tx.update(purchaseRef, { warehouseUnitsSent: 0, warehouseSentAt: null });
+        }
       }
       if (original) tx.update(originalRef, { reversedBy: recordId });
       if (action === 'purchaseMove') {

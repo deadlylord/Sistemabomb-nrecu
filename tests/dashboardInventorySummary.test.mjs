@@ -31,6 +31,7 @@ test('verified inventory total avoids catalog download; referenced prices stay l
   await act(async()=>screen().props.onInventoryRequest({productIds:['p1'],full:true}));
   assert.equal(full().length,1);assert.equal(screen().props.inventory.length,1500);assert.equal(screen().props.inventoryStatus.editReady,true);
   const sale={id:'s',companyId:'a',storeId:'one',createdAt:new Date().toISOString(),invoiceNumber:1,seller:'User',items:[{...products[1],quantity:1}],payments:[],totalAmount:20};
+  m.records.set('sales',[sale]);
   const updated={...sale,items:[{...products[2],quantity:1}]};
   await act(async()=>screen().props.onUpdateSale(updated,sale));
   assert.ok(m.writes.some(w=>w.ref.name==='inventory'&&w.ref.id==='p2'&&w.data.stock===-1),'new product outside initial report subset still updates stock');

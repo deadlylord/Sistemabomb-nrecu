@@ -2,7 +2,7 @@ import { storeSettingsPatch, applyStoreSettingsPatch } from '../services/storeSe
 import { analyticsScope, selectAnalyticsRows } from '../services/analyticsScope';
 import { inventoryVerificationTime } from '../services/inventoryVerificationCutoff';
 import { useAsyncScope } from '../services/useAsyncScope';
-import { isTenantAdministrator, resolveTenantRole } from '../services/tenantIdentity';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
 import { DEFAULT_COMPANY_ID } from '../types';
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -31,8 +31,7 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ companyId, activeStoreId, stores: rawStores, allInventory, categories, onSave, onResetStoreData, currentUser, roles, onRecompressAllProductImages, isRecompressing, recompressProgress, onGenerateTestData, onReactivateAllProducts }) => {
   const stores = React.useMemo(() => rawStores.filter(store => (store.companyId || DEFAULT_COMPANY_ID) === companyId), [rawStores, companyId]);
-  const ownRole = resolveTenantRole(currentUser, roles, stores);
-  const isAdmin = ownRole?.userType === 'admin' || ['administrator', 'administrador'].includes((ownRole?.name || '').toLowerCase());
+  const isAdmin = isUserTenantAdministrator(currentUser, roles, stores, companyId);
 
   const [selectedStoreId, setSelectedStoreId] = useState<string>((stores.some(store => store.id === (activeStoreId || currentUser.storeId)) ? (activeStoreId || currentUser.storeId) : stores[0]?.id) || '');
   const [localSettings, setLocalSettings] = useState<Store | null>(stores.find(s => s.id === selectedStoreId) || null);
@@ -318,7 +317,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ companyId, activeSto
         {saveError && <p role="alert" className="text-red-600 mb-4">{saveError}</p>}
         <form onSubmit={handleSubmit} className="space-y-6">
           <fieldset disabled={isSaving} className="space-y-6 border-0 p-0 m-0 min-w-0">
-          {isTenantAdministrator(ownRole) && (
+          {isAdmin && (
             <section className="space-y-2">
               <h3 className="text-lg font-bold text-gray-800 dark:text-text-light">Verificación de inventario</h3>
               <label htmlFor="inventoryVerificationCutoff" className="block text-sm font-medium">

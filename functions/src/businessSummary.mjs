@@ -74,7 +74,7 @@ export function businessContribution(kind, data) {
   let inventoryValue = 0,
     inventoryUnits = 0;
   const invoiceDays = new Set();
-  if (kind === "inventory") {
+  if (kind === "inventory" && !data.isDisabled) {
     inventoryUnits = n(data.stock) + n(data.warehouseUnits);
     inventoryValue = n(data.cost) * inventoryUnits;
   }
@@ -138,7 +138,7 @@ export function businessContribution(kind, data) {
     )
       day(data.date).expenses += n(data.amount);
   }
-  if (kind === "incidents" && data.status !== "Pendiente de Aprobación") {
+  if (kind === "incidents" && !["Pendiente de Aprobación", "Cambio Solicitado", "Traslado Solicitado"].includes(data.status)) {
     const amount = n(data.adjustmentAmount),
       type = data.type;
     if (

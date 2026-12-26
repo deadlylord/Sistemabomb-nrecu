@@ -21,7 +21,7 @@ interface InventoryVerificationModalProps {
   storeClosedMessage?: string;
   onSaveStockTake: (stockTakeData: Omit<StockTake, 'id' | 'createdAt' | 'storeId'>, applyNow: boolean) => Promise<void>;
   onSaveDetailedDraft: (categoryId: string, counts: Record<string, number>, systemSnapshot: Record<string, number>) => Promise<void>;
-  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>) => Promise<void>;
+  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   onUpdateStoreSettings: (updatedStore: Store) => Promise<void>;
 }
 
@@ -48,6 +48,7 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
   const warehouseActive = !!warehouseContent && showWarehouse;
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [detailedCounts, setDetailedCounts] = useState<Record<string, Record<string, string>>>({});
+  const [detailedSnapshots, setDetailedSnapshots] = useState<Record<string, Record<string, number>>>({});
   const [selectedSeller, setSelectedSeller] = useState('');
   const [cashBase, setCashBase] = useState('');
   const [activeCategoryForDetails, setActiveCategoryForDetails] = useState<Category | null>(null);
@@ -78,6 +79,7 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
     if (!isOpen) {
         setCounts({});
         setDetailedCounts({});
+        setDetailedSnapshots({});
         setSelectedSeller('');
         setCashBase('');
         setIsSaving(false);
@@ -86,7 +88,7 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
   }, [isOpen, currentStore?.id]);
 
   useEffect(() => {
-    setCounts({}); setDetailedCounts({}); setActiveCategoryForDetails(null);
+    setCounts({}); setDetailedCounts({}); setDetailedSnapshots({}); setActiveCategoryForDetails(null);
   }, [currentStore?.id]);
 
   const storeInventory = useMemo(() => inventory.filter(product =>
@@ -137,8 +139,21 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
       }
   };
 
-  const handleApplyDetailedCountsFromModal = (catId: string, productCounts: Record<string, string>) => {
+  const handleApplyDetailedCountsFromModal = (catId: string, productCounts: Record<string, string>, productSnapshots?: Record<string, number>) => {
     setDetailedCounts(prev => ({ ...prev, [catId]: productCounts }));
+    setDetailedSnapshots(prev => {
+      const existing = prev[catId] || {};
+      const next: Record<string, number> = { ...existing };
+      Object.keys(productCounts).forEach(pid => {
+        if (productSnapshots && Object.prototype.hasOwnProperty.call(productSnapshots, pid) && Number.isFinite(productSnapshots[pid])) {
+          next[pid] = productSnapshots[pid];
+        } else if (!Object.prototype.hasOwnProperty.call(next, pid)) {
+          const prod = storeInventory.find(p => p.id === pid);
+          if (prod) next[pid] = prod.stock;
+        }
+      });
+      return { ...prev, [catId]: next };
+    });
     const sum = Object.values(productCounts).reduce((acc, val) => acc + (parseInt(val, 10) || 0), 0);
     setCounts(prev => ({ ...prev, [catId]: sum.toString() }));
   };
@@ -174,10 +189,23 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
       });
 
       const flattenedProductCounts: Record<string, number> = {};
-      Object.values(detailedCounts).forEach(catCounts => {
+      const systemSnapshot: Record<string, number> = {};
+      Object.entries(detailedCounts).forEach(([catId, catCounts]) => {
+        const catSnapshot = detailedSnapshots[catId];
         Object.entries(catCounts).forEach(([pid, val]) => {
-          const num = parseInt(val, 10);
-          if (!isNaN(num)) flattenedProductCounts[pid] = num;
+          const raw = String(val).trim();
+          if (raw === '') return;
+          const num = Number(raw);
+          if (!Number.isSafeInteger(num) || num < 0) {
+            throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
+          }
+          flattenedProductCounts[pid] = num;
+          if (catSnapshot && Object.prototype.hasOwnProperty.call(catSnapshot, pid) && Number.isFinite(catSnapshot[pid])) {
+            systemSnapshot[pid] = catSnapshot[pid];
+          } else {
+            const product = storeInventory.find(p => p.id === pid);
+            if (product) systemSnapshot[pid] = product.stock;
+          }
         });
       });
       
@@ -186,6 +214,7 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
           cashBase: cashBase ? parseFloat(cashBase) : undefined,
           verification: verificationData,
           productCounts: flattenedProductCounts,
+          systemSnapshot,
           isApplied: isAdmin 
       }, isAdmin);
 
@@ -203,14 +232,21 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
 
   const isDetailedVerificationVisible = !isVendedor || !localHideDetailed;
 
-  const handleSaveDraftWithSnapshot = async (catId: string, productCounts: Record<string, number>) => {
-      // Tomamos una "foto" del stock del sistema actual para todos los productos de la categoría
+  const handleSaveDraftWithSnapshot = async (catId: string, productCounts: Record<string, number>, modalSnapshot?: Record<string, number>) => {
+      // Tomamos una "foto" del stock del sistema actual y preservamos la foto capturada al contar cada referencia
       const systemSnapshot: Record<string, number> = {};
       storeInventory
         .filter(p => p.categoryId === catId && !p.isDisabled)
         .forEach(p => {
             systemSnapshot[p.id] = p.stock;
         });
+      if (modalSnapshot) {
+        Object.keys(productCounts).forEach(pid => {
+          if (Object.prototype.hasOwnProperty.call(modalSnapshot, pid) && Number.isFinite(modalSnapshot[pid])) {
+            systemSnapshot[pid] = modalSnapshot[pid];
+          }
+        });
+      }
       
       await onSaveDetailedDraft(catId, productCounts, systemSnapshot);
   };
@@ -317,10 +353,11 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
           category={activeCategoryForDetails}
           products={storeInventory.filter(p => p.categoryId === activeCategoryForDetails.id && !p.isDisabled)}
           initialCounts={detailedCounts[activeCategoryForDetails.id] || {}}
-          onApplyCounts={(productCounts) => handleApplyDetailedCountsFromModal(activeCategoryForDetails.id, productCounts)}
+          initialSnapshot={detailedSnapshots[activeCategoryForDetails.id]}
+          onApplyCounts={(productCounts, productSnapshots) => handleApplyDetailedCountsFromModal(activeCategoryForDetails.id, productCounts, productSnapshots)}
           isAdmin={isAdmin}
-          onSaveDraft={(counts) => handleSaveDraftWithSnapshot(activeCategoryForDetails.id, counts)}
-          onApplyAdjustments={(counts) => onApplyDetailedVerification(activeCategoryForDetails.id, counts)}
+          onSaveDraft={(counts, modalSnapshot) => handleSaveDraftWithSnapshot(activeCategoryForDetails.id, counts, modalSnapshot)}
+          onApplyAdjustments={(counts, systemSnapshot) => onApplyDetailedVerification(activeCategoryForDetails.id, counts, systemSnapshot)}
           key={`${currentStore?.companyId}:${currentStore?.id}:${activeCategoryForDetails.id}`}
           companyId={currentStore?.companyId}
           storeId={currentStore?.id || storeInventory[0]?.storeId || ''}

@@ -1,10 +1,14 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Seller, Sale, Layaway, LoginRecord, Role, Product, Store, PaymentMethod, Payment } from '../types';
+import { DEFAULT_COMPANY_ID, Seller, Sale, Layaway, LoginRecord, Role, Product, Store, PaymentMethod, Payment } from '../types';
 import { formatCOP } from '../constants';
 import { SparklesIcon, DollarIcon, BuildingStorefrontIcon } from './Icons';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
+import { inPayrollScope, payrollDate } from '../services/payrollScope';
 
 interface ChristmasCommissionsViewProps {
+  companyId?: string;
+  currentStore?: Store;
   sellers: Seller[];
   sales: Sale[];
   layaways: Layaway[];
@@ -36,6 +40,8 @@ interface SellerSummary {
 }
 
 const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({ 
+    companyId,
+    currentStore,
     sellers = [], 
     sales = [], 
     layaways = [], 
@@ -50,19 +56,31 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
   const [baseDailySalary, setBaseDailySalary] = useState('45000');
   const [visibleSellerNames, setVisibleSellerNames] = useState<string[]>([]);
 
+  const effectiveCompanyId = companyId || currentStore?.companyId || DEFAULT_COMPANY_ID;
+  const effectiveStoreId = currentStore?.id || '';
+  const hasScope = Boolean(companyId || currentStore?.id);
+  const inScope = (record: { storeId?: string; companyId?: string }) => {
+    if (!hasScope) return true;
+    if (effectiveStoreId) return inPayrollScope(record, { storeId: effectiveStoreId, companyId: effectiveCompanyId });
+    return (record.companyId || DEFAULT_COMPANY_ID) === effectiveCompanyId;
+  };
+
   // Filter out disabled sellers and administrators
   const eligibleSellers = useMemo(() => {
       if (!roles || !sellers) return [];
-      const adminRole = roles.find(r => r.name === 'Administrator');
-      const adminRoleId = adminRole?.id;
-      return sellers.filter(s => !s.isDisabled && s.roleId !== adminRoleId);
-  }, [sellers, roles]);
+      return sellers.filter(s => {
+        if (s.isDisabled || !inScope(s)) return false;
+        return !isUserTenantAdministrator(s, roles, stores, effectiveCompanyId);
+      });
+  }, [sellers, roles, stores, effectiveCompanyId, effectiveStoreId]);
+
+  const scopedSales = useMemo(() => sales.filter(inScope), [sales, companyId, currentStore?.id]);
+  const scopedLayaways = useMemo(() => layaways.filter(inScope), [layaways, companyId, currentStore?.id]);
+  const scopedLogins = useMemo(() => loginHistory.filter(inScope), [loginHistory, companyId, currentStore?.id]);
 
   useEffect(() => {
-      if (eligibleSellers.length > 0 && visibleSellerNames.length === 0) {
-          setVisibleSellerNames(eligibleSellers.map(s => s.name));
-      }
-  }, [eligibleSellers]);
+      setVisibleSellerNames(eligibleSellers.map(s => s.name));
+  }, [effectiveCompanyId, effectiveStoreId, eligibleSellers]);
 
   const toggleSellerVisibility = (name: string) => {
       setVisibleSellerNames(prev => 
@@ -73,28 +91,21 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
   };
 
   const setFortnight = (fortnight: 'first' | 'second') => {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = 11; // December is 11 (0-indexed)
+    const todayStr = payrollDate(new Date().toISOString());
+    const year = Number(todayStr.slice(0, 4));
+    const month = 12;
     
     if (fortnight === 'first') {
-      const firstDay = new Date(year, month, 1);
-      const fifteenthDay = new Date(year, month, 15);
-      setStartDate(firstDay.toISOString().split('T')[0]);
-      setEndDate(fifteenthDay.toISOString().split('T')[0]);
+      setStartDate(`${year}-${month}-01`);
+      setEndDate(`${year}-${month}-15`);
     } else {
-      const sixteenthDay = new Date(year, month, 16);
-      const lastDay = new Date(year, month + 1, 0);
-      setStartDate(sixteenthDay.toISOString().split('T')[0]);
-      setEndDate(lastDay.toISOString().split('T')[0]);
+      setStartDate(`${year}-${month}-16`);
+      setEndDate(`${year}-${month}-31`);
     }
   };
 
-  const toLocalDateString = (date: Date) => {
-    const year = date.getFullYear();
-    const month = (date.getMonth() + 1).toString().padStart(2, '0');
-    const day = date.getDate().toString().padStart(2, '0');
-    return `${year}-${month}-${day}`;
+  const toLocalDateString = (date: Date | string) => {
+    return payrollDate(typeof date === 'string' ? date : date.toISOString());
   };
 
   const calculateDailyCommission = (units: number) => {
@@ -154,24 +165,23 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
       return eligibleAmount * BONUS_PERCENTAGE;
   };
 
-  const calculateStatsForSeller = (sellerName: string, start: Date, end: Date) => {
+  const calculateStatsForSeller = (sellerName: string, startStr: string, endStr: string) => {
         const dailyBase = parseFloat(baseDailySalary) || 0;
         const workedDates = new Set<string>();
         
         // Logins
-        loginHistory.filter(l => l.sellerName === sellerName).forEach(l => {
-           const d = new Date(l.date);
-           if (d >= start && d <= end) workedDates.add(toLocalDateString(d));
+        scopedLogins.filter(l => l.sellerName === sellerName).forEach(l => {
+           const dateStr = toLocalDateString(l.date);
+           if (dateStr && dateStr >= startStr && dateStr <= endStr) workedDates.add(dateStr);
         });
 
         const salesMap = new Map<string, number>();
         const highValueBonusMap = new Map<string, number>();
 
         // Sales
-        sales.filter(s => !s.layawayId && s.seller === sellerName).forEach(s => {
-            const d = new Date(s.createdAt);
-            if (d >= start && d <= end) {
-                const dateStr = toLocalDateString(d);
+        scopedSales.filter(s => !s.layawayId && s.seller === sellerName).forEach(s => {
+            const dateStr = toLocalDateString(s.createdAt);
+            if (dateStr && dateStr >= startStr && dateStr <= endStr) {
                 workedDates.add(dateStr);
                 
                 // Units
@@ -186,11 +196,10 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
             }
         });
 
-        // Layaways (Active)
-        layaways.filter(l => l.status === 'active' && l.seller === sellerName).forEach(l => {
-            const d = new Date(l.createdAt);
-            if (d >= start && d <= end) {
-                const dateStr = toLocalDateString(d);
+        // Layaways (Active and Completed)
+        scopedLayaways.filter(l => ['active', 'completed'].includes(l.status) && l.seller === sellerName).forEach(l => {
+            const dateStr = toLocalDateString(l.createdAt);
+            if (dateStr && dateStr >= startStr && dateStr <= endStr) {
                 workedDates.add(dateStr);
                 
                 // Units
@@ -240,13 +249,10 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
       return null;
     }
 
-    const startFilterDate = new Date(startDate + 'T00:00:00');
-    const endFilterDate = new Date(endDate + 'T23:59:59');
-
     if (selectedSeller === 'ALL') {
         // Use eligibleSellers instead of all sellers to exclude admins
         const sellersStats: SellerSummary[] = eligibleSellers.map(s => {
-            const stats = calculateStatsForSeller(s.name, startFilterDate, endFilterDate);
+            const stats = calculateStatsForSeller(s.name, startDate, endDate);
             return { name: s.name, ...stats.summary };
         });
         
@@ -261,19 +267,17 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
 
         return { type: 'ALL', data: sellersStats, summary: globalSummary };
     } else {
-        const stats = calculateStatsForSeller(selectedSeller, startFilterDate, endFilterDate);
+        const stats = calculateStatsForSeller(selectedSeller, startDate, endDate);
         return { type: 'SINGLE', data: stats.dailyBreakdown, summary: stats.summary };
     }
 
-  }, [selectedSeller, startDate, endDate, sales, layaways, loginHistory, baseDailySalary, eligibleSellers]);
+  }, [selectedSeller, startDate, endDate, scopedSales, scopedLayaways, scopedLogins, baseDailySalary, eligibleSellers]);
 
   // Chart Data: Compare all sellers for the period
   const sellersChartData = useMemo(() => {
       // FIX: Standardized return value to avoid type mismatch where the component expects an object with 'data' property.
       if (!startDate || !endDate) return { data: [], maxVal: 1 };
       
-      const startFilterDate = new Date(startDate + 'T00:00:00');
-      const endFilterDate = new Date(endDate + 'T23:59:59');
       const sellerStats: Record<string, number> = {};
       
       // Initialize with 0 only for sellers visible in chart
@@ -287,35 +291,32 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
           // Only process if seller is set to be visible
           if (!visibleSellerNames.includes(sellerName)) return;
 
-          const d = new Date(date);
-          if (d >= startFilterDate && d <= endFilterDate) {
+          const dateStr = toLocalDateString(date);
+          if (dateStr && dateStr >= startDate && dateStr <= endDate) {
               const units = items.reduce((acc, item) => acc + (item.quantity || 0), 0);
               sellerStats[sellerName] = (sellerStats[sellerName] || 0) + units;
           }
       };
 
-      sales.filter(s => !s.layawayId).forEach(s => processTransaction(s.seller, s.createdAt, s.items));
-      layaways.filter(l => l.status === 'active').forEach(l => processTransaction(l.seller, l.createdAt, l.items));
+      scopedSales.filter(s => !s.layawayId).forEach(s => processTransaction(s.seller, s.createdAt, s.items));
+      scopedLayaways.filter(l => ['active', 'completed'].includes(l.status)).forEach(l => processTransaction(l.seller, l.createdAt, l.items));
 
       const data = Object.entries(sellerStats).map(([name, total]) => ({ name, total }));
       const maxVal = Math.max(...data.map(d => d.total), 1); // Avoid division by zero
 
       return { data, maxVal };
-  }, [startDate, endDate, sales, layaways, eligibleSellers, visibleSellerNames]);
+  }, [startDate, endDate, scopedSales, scopedLayaways, eligibleSellers, visibleSellerNames]);
 
   // Top Performers Logic (Value Added)
   const topPerformers = useMemo(() => {
     if (!startDate || !endDate || !inventory || !stores) return { sellers: [], stores: [] };
 
-    const startFilterDate = new Date(startDate + 'T00:00:00');
-    const endFilterDate = new Date(endDate + 'T23:59:59');
-
     const sellerOverprice: Record<string, number> = {};
     const storeOverprice: Record<string, number> = {};
 
     const processTransactionForOverprice = (transaction: any, transactionType: 'sale' | 'layaway') => {
-        const d = new Date(transaction.createdAt);
-        if (d < startFilterDate || d > endFilterDate) return;
+        const dateStr = toLocalDateString(transaction.createdAt);
+        if (!dateStr || dateStr < startDate || dateStr > endDate) return;
 
         // Calculate Cash/QR payment amount for this transaction
         let cashQrPaid = 0;
@@ -372,8 +373,8 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
         }
     };
 
-    sales.filter(s => !s.layawayId).forEach(s => processTransactionForOverprice(s, 'sale'));
-    layaways.filter(l => l.status === 'active' || l.status === 'completed').forEach(l => processTransactionForOverprice(l, 'layaway'));
+    scopedSales.filter(s => !s.layawayId).forEach(s => processTransactionForOverprice(s, 'sale'));
+    scopedLayaways.filter(l => l.status === 'active' || l.status === 'completed').forEach(l => processTransactionForOverprice(l, 'layaway'));
 
     const topSellers = Object.entries(sellerOverprice)
         .map(([name, total]) => ({ name, total }))
@@ -390,7 +391,7 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
 
     return { sellers: topSellers, stores: topStores };
 
-  }, [startDate, endDate, sales, layaways, inventory, eligibleSellers, stores]);
+  }, [startDate, endDate, scopedSales, scopedLayaways, inventory, eligibleSellers, stores]);
 
 
   return (
