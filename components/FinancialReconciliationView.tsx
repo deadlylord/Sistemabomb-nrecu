@@ -25,7 +25,7 @@ interface FinancialReconciliationViewProps {
   incidents: Incident[];
   currentUser: Seller;
   onNavigate?: (view: View) => void;
-  onAddExpense: (expense: Omit<Expense, 'id'>) => void;
+  onAddExpense?: (expense: Omit<Expense, 'id'>) => void;
   onUpdateStore?: (store: Store) => void;
 }
 
@@ -168,15 +168,20 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
 
   const getLocalDateString = (dateInput: string | Date) => {
     if (!dateInput) return '';
-    if (typeof dateInput === 'string' && dateInput.length === 10 && dateInput.includes('-') && !dateInput.includes('T')) {
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
         return dateInput;
+    }
+    if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(dateInput)) {
+        return dateInput.slice(0, 10);
     }
     const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
     if (isNaN(d.getTime())) return '';
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
   };
 
   const activeStore = useMemo(() => stores.find(s => s.id === activeStoreId), [activeStoreId, stores]);
@@ -383,7 +388,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
       return;
     }
 
-    const dateFormatted = new Date().toISOString().split('T')[0];
+    const dateFormatted = getLocalDateString(new Date());
     const cleanFileName = `intercambios_${activeStoreName.replace(/[^a-zA-Z0-9]/g, '_')}_con_${otherStoreName.replace(/[^a-zA-Z0-9]/g, '_')}_${dateFormatted}.csv`;
 
     const csvRows: string[] = [
@@ -474,7 +479,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
       return;
     }
 
-    const dateFormatted = new Date().toISOString().split('T')[0];
+    const dateFormatted = getLocalDateString(new Date());
     const cleanFileName = `intercambios_sedes_${activeStoreName.replace(/[^a-zA-Z0-9]/g, '_')}_consolidado_${dateFormatted}.csv`;
 
     const csvRows: string[] = [
@@ -565,19 +570,29 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
       const compact = ledger.globals[store.id] || (store.id === activeStoreId ? ledger.summary : null);
       if (compact?.ready) {
         const cashBalance = (store.initialBalances?.cash || 0) + (compact.accounts.cash || 0);
-        const qrBalance = (store.initialBalances?.qr || 0) + (store.initialBalances?.addi || 0) + (compact.accounts.qr || 0) + (compact.accounts.addi || 0);
+        const qrBalance = (store.initialBalances?.qr || 0) + (compact.accounts.qr || 0);
+        const addiBalance = (store.initialBalances?.addi || 0) + (compact.accounts.addi || 0);
+        const sistecreditoBalance = ((store.initialBalances as any)?.sistecredito || 0) + (compact.accounts.sistecredito || 0);
         const storeBalances = Object.entries(compact.peers).filter(([id]) => scope.storeIds.has(id)).map(([id, peer]) => ({ storeId: id, storeName: stores.find(s => s.id === id)?.name || 'Sede', balance: (peer as any).total }));
         const totalToCollect = storeBalances.reduce((sum, p) => sum + Math.max(0, p.balance), 0);
         const totalDebts = storeBalances.reduce((sum, p) => sum + Math.max(0, -p.balance), 0);
-        return { storeId: store.id, storeName: store.name, cashBalance, qrBalance, totalToCollect, totalDebts, storeBalances, netBalance: cashBalance + qrBalance + totalToCollect - totalDebts };
+        return { storeId: store.id, storeName: store.name, cashBalance, qrBalance, addiBalance, sistecreditoBalance, totalToCollect, totalDebts, storeBalances, netBalance: cashBalance + qrBalance + addiBalance + sistecreditoBalance + totalToCollect - totalDebts };
       }
       
       const cashBalance = (store.initialBalances?.cash || 0) + 
         storeRecords.filter(r => r.accountType === 'cash' && r.affectsCashBalance !== false)
                     .reduce((acc, r) => acc + r.amount, 0);
                     
-      const qrBalance = (store.initialBalances?.qr || 0) + (store.initialBalances?.addi || 0) + 
-        storeRecords.filter(r => (r.accountType === 'qr' || r.accountType === 'addi') && r.affectsCashBalance !== false)
+      const qrBalance = (store.initialBalances?.qr || 0) + 
+        storeRecords.filter(r => r.accountType === 'qr' && r.affectsCashBalance !== false)
+                    .reduce((acc, r) => acc + r.amount, 0);
+
+      const addiBalance = (store.initialBalances?.addi || 0) + 
+        storeRecords.filter(r => r.accountType === 'addi' && r.affectsCashBalance !== false)
+                    .reduce((acc, r) => acc + r.amount, 0);
+
+      const sistecreditoBalance = ((store.initialBalances as any)?.sistecredito || 0) + 
+        storeRecords.filter(r => r.accountType === 'sistecredito' && r.affectsCashBalance !== false)
                     .reduce((acc, r) => acc + r.amount, 0);
 
       let totalToCollect = 0;
@@ -612,18 +627,21 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         storeName: store.name,
         cashBalance,
         qrBalance,
+        addiBalance,
+        sistecreditoBalance,
         totalDebts,
         totalToCollect,
         storeBalances,
-        netBalance: cashBalance + qrBalance + totalToCollect - totalDebts
+        netBalance: cashBalance + qrBalance + addiBalance + sistecreditoBalance + totalToCollect - totalDebts
       };
     });
   }, [filteredStores, allRecords, ledger.globals, ledger.summary, activeStoreId, showGlobalSummary]);
 
   const dailySystemTotals = useMemo(() => {
     const totalsMap = new Map<string, DailySystemTotal>();
-    const startOfMonth = new Date(selectedYear, selectedMonth, 1);
-    const endOfMonth = new Date(selectedYear, selectedMonth + 1, 0, 23, 59, 59);
+    const monthPrefix = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
+    const unapprovedStatuses = new Set(['Pendiente de Aprobación', 'Cambio Solicitado', 'Traslado Solicitado']);
+    const bankMethods = new Set<string>([PaymentMethod.QR, PaymentMethod.Nequi, PaymentMethod.Daviplata, PaymentMethod.Tarjeta]);
 
     const getExisting = (dateStr: string): DailySystemTotal => {
         return totalsMap.get(dateStr) || { 
@@ -633,8 +651,9 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
     }
 
     const processPayment = (p: Payment, type: 'Venta' | 'Abono' | 'Excedente', refId: string, customer: string, index: number) => {
-        const pDate = new Date(p.date);
-        let reconciliationDate = new Date(pDate);
+        const dateStr = getLocalDateString(p.date);
+        if (!dateStr || !dateStr.startsWith(monthPrefix)) return;
+
         let amount = Number(p.amount) || 0;
         let description = `${type} [${p.method.toUpperCase()}] ${customer}`;
 
@@ -643,12 +662,9 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         if (commission > 0) {
             const originalAmount = amount;
             amount = amount * (1 - commission);
-            description = `${type} [${p.method.toUpperCase()}] ${customer} (Venta: ${getLocalDateString(p.date)}) - Valor: ${formatCOP(originalAmount)} | Neto: ${formatCOP(amount)}`;
+            description = `${type} [${p.method.toUpperCase()}] ${customer} (Venta: ${dateStr}) - Valor: ${formatCOP(originalAmount)} | Neto: ${formatCOP(amount)}`;
         }
 
-        if (reconciliationDate.getTime() < startOfMonth.getTime() || reconciliationDate.getTime() > endOfMonth.getTime()) return;
-        
-        const dateStr = getLocalDateString(reconciliationDate);
         const existing = getExisting(dateStr);
         const time = p.date.split('T')[1]?.slice(0, 5) || '--:--';
         
@@ -663,7 +679,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         if (p.method === PaymentMethod.Efectivo) {
             existing.cash += amount;
             existing.transactions.cash.push(detail);
-        } else if (p.method === PaymentMethod.QR) {
+        } else if (bankMethods.has(String(p.method))) {
             existing.qr += amount;
             existing.transactions.qr.push(detail);
         } else if (p.method === PaymentMethod.Addi) {
@@ -687,14 +703,13 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         payments.forEach((p, idx) => processPayment(p, 'Abono', layaway.id, layaway.customerName, idx));
     });
 
-    incidents.filter(i => i.storeId === activeStoreId && i.adjustmentAmount && i.adjustmentAmount > 0).forEach(incident => {
+    incidents.filter(i => i.storeId === activeStoreId && i.adjustmentAmount && i.adjustmentAmount > 0 && !(i.status && unapprovedStatuses.has(String(i.status)))).forEach(incident => {
         if (incident.type === IncidentType.PRODUCT_EXCHANGE) {
             if (incident.paymentMethod) processPayment({ amount: Number(incident.adjustmentAmount), method: incident.paymentMethod, date: incident.createdAt, seller: incident.sellerName }, 'Excedente', incident.id, incident.customerName || '', 0);
             return;
         }
-        const d = new Date(incident.createdAt);
-        if (d.getTime() < startOfMonth.getTime() || d.getTime() > endOfMonth.getTime()) return;
         const dateStr = getLocalDateString(incident.createdAt);
+        if (!dateStr || !dateStr.startsWith(monthPrefix)) return;
         const existing = getExisting(dateStr);
         const amount = Number(incident.adjustmentAmount);
         const isExpense = incident.adjustmentType === 'expense';
@@ -713,9 +728,15 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         if (method === PaymentMethod.Efectivo) {
             existing.cash += finalAmount;
             existing.transactions.cash.push(detail);
-        } else if (method === PaymentMethod.QR) {
+        } else if (bankMethods.has(String(method))) {
             existing.qr += finalAmount;
             existing.transactions.qr.push(detail);
+        } else if (method === PaymentMethod.Addi) {
+            existing.addi += finalAmount;
+            existing.transactions.addi.push(detail);
+        } else if (method === PaymentMethod.Sistecredito) {
+            existing.sistecredito += finalAmount;
+            existing.transactions.sistecredito.push(detail);
         }
         existing.details.push(`Ajuste ${incident.type}: ${isExpense ? '-' : '+'}${formatCOP(amount)}`);
         totalsMap.set(dateStr, existing);
@@ -829,90 +850,119 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
   };
 
   const confirmDailyTotal = async (dateStr: string, amount: number, accountType: AccountType, transaction?: TransactionDetail, idPrefix?: string) => {
+    if (saveInFlightRef.current) return;
+    const bucket: AccountType = (idPrefix as AccountType) || accountType;
     const recordId = transaction 
         ? `trans_auto_${transaction.id}`
         : `daily_auto_${activeStoreId}_${idPrefix || accountType}_${dateStr}`;
     
     const existing = allRecords.find(r => r.id === recordId);
-    
-    if (existing) {
-        // Si el monto o la cuenta cambiaron, permitimos actualizar el registro
-        if (existing.amount !== amount || (existing.accountType !== accountType && !idPrefix)) {
-            const diffMsg = existing.amount !== amount 
-                ? `El monto del sistema (${formatCOP(amount)}) es diferente al conciliado (${formatCOP(existing.amount)}).`
-                : `La cuenta del sistema (${accountType}) es diferente a la conciliada (${existing.accountType}).`;
 
-            if (window.confirm(`${diffMsg} ¿Deseas actualizar el registro de conciliación?`)) {
-                const updatedFields = { 
-                    amount: amount,
-                    accountType: accountType,
-                    description: transaction 
-                        ? `${transaction.description} (${getAccountName(accountType)}) [ACTUALIZADO]`
-                        : `Cierre Diario ${idPrefix === 'addi' ? 'Addi' : (idPrefix === 'sistecredito' ? 'Sistecredito' : getAccountName(accountType))} (${dateStr}) [ACTUALIZADO]`
-                };
-                const batch = writeBatch(db);
-                batch.update(doc(db, 'financialRecords', recordId), updatedFields);
-
-                const historyRef = doc(collection(db, 'financialRecordsHistory'));
-                batch.set(historyRef, {
-                    id: historyRef.id,
-                    recordId: recordId,
-                    action: 'update',
-                    timestamp: new Date().toISOString(),
-                    changedBy: currentUser.name,
-                    previousState: existing,
-                    newState: { ...existing, ...updatedFields },
-                    storeId: activeStoreId,
-                    accountType: accountType
-                });
-                await batch.commit();
+    if (!existing) {
+        if (!transaction) {
+            const dailyItem = dailySystemTotals.find(d => d.date === dateStr);
+            const hasIndividual = dailyItem?.transactions[bucket]?.some(t => allRecords.some(r => r.id === `trans_auto_${t.id}`));
+            if (hasIndividual) {
+                alert('Ya existen transacciones individuales conciliadas para este día y medio de pago. Concilia las transacciones restantes individualmente o elimina las individuales para usar el cierre diario.');
+                return;
             }
-            return;
+        } else {
+            const dailyId = `daily_auto_${activeStoreId}_${idPrefix || accountType}_${dateStr}`;
+            if (allRecords.some(r => r.id === dailyId)) {
+                alert('Ya existe un cierre diario conciliado para este día y medio de pago. Elimina el cierre diario antes de conciliar transacciones individuales.');
+                return;
+            }
         }
-        
-        if (transaction) {
-            alert("Esta transacción ya fue conciliada y coincide con el sistema.");
-            return;
-        }
-        
-        alert("Este total diario ya fue conciliado y coincide con el sistema."); 
-        return; 
     }
+    
+    saveInFlightRef.current = true;
+    setIsSavingReconciliation(true);
+    try {
+      if (existing) {
+          // Si el monto o la cuenta cambiaron, permitimos actualizar el registro
+          if (existing.amount !== amount || (existing.accountType !== accountType && !idPrefix)) {
+              const diffMsg = existing.amount !== amount 
+                  ? `El monto del sistema (${formatCOP(amount)}) es diferente al conciliado (${formatCOP(existing.amount)}).`
+                  : `La cuenta del sistema (${accountType}) es diferente a la conciliada (${existing.accountType}).`;
 
-    let typeLabel = idPrefix === 'addi' ? 'Addi' : (idPrefix === 'sistecredito' ? 'Sistecredito' : getAccountName(accountType));
-    const dateTime = transaction ? `${dateStr}T${transaction.time}:00` : `${dateStr}T23:59:59`;
-    const description = transaction 
-        ? `${transaction.description} (${typeLabel})`
-        : `Cierre Diario ${typeLabel} (${dateStr})`;
+              if (window.confirm(`${diffMsg} ¿Deseas actualizar el registro de conciliación?`)) {
+                  const updatedFields = { 
+                      amount: amount,
+                      accountType: accountType,
+                      description: transaction 
+                          ? `${transaction.description} (${getAccountName(accountType)}) [ACTUALIZADO]`
+                          : `Cierre Diario ${idPrefix === 'addi' ? 'Addi' : (idPrefix === 'sistecredito' ? 'Sistecredito' : getAccountName(accountType))} (${dateStr}) [ACTUALIZADO]`
+                  };
+                  const batch = writeBatch(db);
+                  batch.update(doc(db, 'financialRecords', recordId), updatedFields);
 
-    const newRecord: FinancialRecord = { 
-        id: recordId, 
-        date: dateTime, 
-        storeId: activeStoreId, 
-        accountType: accountType as any, 
-        amount: amount, 
-        type: 'income_sales', 
-        description: description, 
-        subCategory: transaction ? 'Venta Individual' : (idPrefix === 'addi' ? 'Cierre Addi' : 'Cierre Diario'), 
-        registeredBy: currentUser.name, 
-        isConfirmed: true, 
-        affectsCashBalance: true 
-    };
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'financialRecords', recordId), newRecord);
+                  const historyRef = doc(collection(db, 'financialRecordsHistory'));
+                  batch.set(historyRef, {
+                      id: historyRef.id,
+                      companyId,
+                      recordId: recordId,
+                      action: 'update',
+                      timestamp: new Date().toISOString(),
+                      changedBy: currentUser.name,
+                      previousState: existing,
+                      newState: { ...existing, ...updatedFields },
+                      storeId: activeStoreId,
+                      accountType: accountType
+                  });
+                  await batch.commit();
+              }
+              return;
+          }
+          
+          if (transaction) {
+              alert("Esta transacción ya fue conciliada y coincide con el sistema.");
+              return;
+          }
+          
+          alert("Este total diario ya fue conciliado y coincide con el sistema."); 
+          return; 
+      }
 
-    const historyRef = doc(collection(db, 'financialRecordsHistory'));
-    batch.set(historyRef, {
-        id: historyRef.id,
-        recordId: recordId,
-        action: 'create',
-        timestamp: new Date().toISOString(),
-        changedBy: currentUser.name,
-        newState: newRecord,
-        storeId: activeStoreId,
-        accountType: accountType
-    });
-    await batch.commit();
+      let typeLabel = idPrefix === 'addi' ? 'Addi' : (idPrefix === 'sistecredito' ? 'Sistecredito' : getAccountName(accountType));
+      const dateTime = transaction ? `${dateStr}T${transaction.time}:00` : `${dateStr}T23:59:59`;
+      const description = transaction 
+          ? `${transaction.description} (${typeLabel})`
+          : `Cierre Diario ${typeLabel} (${dateStr})`;
+
+      const newRecord: FinancialRecord = { 
+          id: recordId, 
+          companyId,
+          date: dateTime, 
+          storeId: activeStoreId, 
+          accountType: accountType as any, 
+          amount: amount, 
+          type: 'income_sales', 
+          description: description, 
+          subCategory: transaction ? 'Venta Individual' : (idPrefix === 'addi' ? 'Cierre Addi' : 'Cierre Diario'), 
+          registeredBy: currentUser.name, 
+          isConfirmed: true, 
+          affectsCashBalance: true 
+      };
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'financialRecords', recordId), newRecord);
+
+      const historyRef = doc(collection(db, 'financialRecordsHistory'));
+      batch.set(historyRef, {
+          id: historyRef.id,
+          companyId,
+          recordId: recordId,
+          action: 'create',
+          timestamp: new Date().toISOString(),
+          changedBy: currentUser.name,
+          newState: newRecord,
+          storeId: activeStoreId,
+          accountType: accountType
+      });
+      await batch.commit();
+    } finally {
+      saveInFlightRef.current = false;
+      setIsSavingReconciliation(false);
+    }
   };
 
   const initialBalanceValue = useMemo(() => {
@@ -1080,7 +1130,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
 
     const activeStoreName = activeStore?.name || 'Local Actual';
     const accountLabel = getAccountName(activeTab);
-    const dateFormatted = new Date().toISOString().split('T')[0];
+    const dateFormatted = getLocalDateString(new Date());
     const isFiltered = !!(ledgerStartDate || ledgerEndDate || searchTerm || financeTypeFilter !== 'all');
     const filterTag = isFiltered && !customFilenamePrefix ? '_filtrado' : '';
     const prefix = customFilenamePrefix || `movimientos_${accountLabel.toLowerCase().replace(/[^a-zA-Z0-9]/g, '_')}_${activeStoreName.replace(/[^a-zA-Z0-9]/g, '_')}${filterTag}`;
@@ -1323,10 +1373,19 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         else alert(`Falta ingresar la DESCRIPCIÓN para el movimiento de: ${formatCOP(parseFloat(incompleteEntry.amount))}`);
         return;
     }
-    const invalid = manualEntries.find(entry => !Number.isFinite(Number(entry.amount)) || (entry.cruceAmount && !Number.isFinite(Number(entry.cruceAmount))) || !entry.date || !entry.time ||
-      (entry.debtStoreId && (!scope.storeIds.has(entry.debtStoreId) || entry.debtStoreId === activeStoreId)) ||
-      (entry.debtStoreId && entry.physicalStoreId !== activeStoreId && entry.physicalStoreId !== entry.debtStoreId));
-    if (invalid) { alert('Revisa el monto, la fecha y las dos sedes del cruce.'); return; }
+    const invalid = manualEntries.find(entry => {
+      const total = Number(entry.amount);
+      if (!Number.isFinite(total) || !entry.date || !entry.time) return true;
+      if (entry.cruceAmount) {
+        const cruce = Number(entry.cruceAmount);
+        if (!Number.isFinite(cruce)) return true;
+        if (entry.debtStoreId && (cruce === 0 || Math.sign(cruce) !== Math.sign(total) || Math.abs(cruce) > Math.abs(total))) return true;
+      }
+      if (entry.debtStoreId && (!scope.storeIds.has(entry.debtStoreId) || entry.debtStoreId === activeStoreId)) return true;
+      if (entry.debtStoreId && entry.physicalStoreId !== activeStoreId && entry.physicalStoreId !== entry.debtStoreId) return true;
+      return false;
+    });
+    if (invalid) { alert('Revisa el monto, el valor del cruce (mismo signo y no mayor al total), la fecha y las dos sedes del cruce.'); return; }
     if (manualEntries.length > 60) { alert('Procesa máximo 60 filas por lote.'); return; }
     const saveTiming = beginDiagnosticPhase('Guardar conciliación: hasta confirmación en cliente');
     let saveFailed = true;
@@ -1649,14 +1708,6 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
       } finally { saveInFlightRef.current = false; setIsSavingReconciliation(false); }
   };
 
-  const handleExportCategoryToAccounting = (name: string, value: number) => {
-      if (window.confirm(`¿Deseas exportar el gasto total de "${name}" (${formatCOP(value)}) al módulo de Contabilidad IA para el periodo actual?`)) {
-          const targetDate = new Date(selectedYear, selectedMonth + 1, 0, 12, 0, 0).toISOString();
-          onAddExpense({ description: `[AUTO-CONCILIADO] Consolidado ${name} ${monthNames[selectedMonth]}`, amount: value, type: 'variable', category: name, date: targetDate, storeId: activeStoreId, registeredBy: `${currentUser.name} (vía Conciliación)`, isRecurring: false });
-          alert("Gasto exportado exitosamente. Lo verás reflejado en el reporte PyG.");
-      }
-  };
-
   const handleFilterBySummary = (type: 'income' | 'expense', catName: string | null) => {
       setFinanceTypeFilter(type);
       setSearchTerm(catName || '');
@@ -1811,7 +1862,11 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                         </div>
                                         <div className="flex justify-between items-center text-[10px]">
                                             <span className="text-gray-400 font-bold uppercase">Addi:</span>
-                                            <span className="font-black text-indigo-600">{formatCOP((summary as any).addiBalance)}</span>
+                                            <span className="font-black text-indigo-600">{formatCOP(summary.addiBalance)}</span>
+                                        </div>
+                                        <div className="flex justify-between items-center text-[10px]">
+                                            <span className="text-gray-400 font-bold uppercase">Sistecredito:</span>
+                                            <span className="font-black text-orange-600">{formatCOP(summary.sistecreditoBalance)}</span>
                                         </div>
                                         <div className="h-px bg-gray-200 dark:bg-gray-800 my-1"></div>
                                         
@@ -1850,7 +1905,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                     </div>
                     
                     <div className="p-4 bg-gray-50 dark:bg-gray-900/80 border-t dark:border-gray-800 flex justify-between items-center shrink-0">
-                        <div className="flex gap-4">
+                        <div className="flex flex-wrap gap-4">
                             <div className="flex flex-col">
                                 <span className="text-[8px] font-black text-gray-400 uppercase">Total Efectivo Global</span>
                                 <span className="text-sm font-black text-green-600">{formatCOP(globalStoreSummaries.reduce((acc, s) => acc + s.cashBalance, 0))}</span>
@@ -1861,7 +1916,11 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                             </div>
                             <div className="flex flex-col">
                                 <span className="text-[8px] font-black text-gray-400 uppercase">Total Addi Global</span>
-                                <span className="text-sm font-black text-indigo-600">{formatCOP(globalStoreSummaries.reduce((acc, s) => acc + (s as any).addiBalance, 0))}</span>
+                                <span className="text-sm font-black text-indigo-600">{formatCOP(globalStoreSummaries.reduce((acc, s) => acc + s.addiBalance, 0))}</span>
+                            </div>
+                            <div className="flex flex-col">
+                                <span className="text-[8px] font-black text-gray-400 uppercase">Total Sistecredito Global</span>
+                                <span className="text-sm font-black text-orange-600">{formatCOP(globalStoreSummaries.reduce((acc, s) => acc + s.sistecreditoBalance, 0))}</span>
                             </div>
                         </div>
                         <div className="text-right">
@@ -2597,15 +2656,6 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                         </div>
                                         <div className="flex items-center gap-1 shrink-0">
                                             <span className={textColorClass}>{formatCOP(cat.value)}</span>
-                                            {summaryActiveTab === 'expense' && (
-                                                <button 
-                                                    onClick={(e) => { e.stopPropagation(); handleExportCategoryToAccounting(cat.name, cat.value); }}
-                                                    className="p-1 font-black text-accent bg-accent/10 rounded hover:bg-accent hover:text-white transition-all text-[7px]"
-                                                    title="Exportar a Contabilidad"
-                                                >
-                                                    <SparklesIcon className="w-2.5 h-2.5 inline mr-0.5"/> EXP
-                                                </button>
-                                            )}
                                         </div>
                                     </div>
                                     <div className="w-full bg-gray-100 dark:bg-gray-800 h-1 rounded-full overflow-hidden mb-1">
@@ -2958,14 +3008,14 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                                                             <span className={`font-black text-indigo-600`}>{formatCOP(t.amount)}</span>
                                                                             <div className="flex flex-col items-end gap-1">
                                                                                 <button 
-                                                                                    onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t)}
+                                                                                    onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t, 'addi')}
                                                                                     className={`px-1.5 py-0.5 rounded text-[7px] font-black uppercase transition-all ${isTransConfirmed ? (isAmountMismatch || isAccountMismatch ? 'bg-red-500 text-white' : 'bg-green-500 text-white') : 'bg-indigo-50 text-indigo-600 border border-indigo-200 hover:bg-indigo-600 hover:text-white'}`}
                                                                                 >
                                                                                     {isTransConfirmed ? (isAmountMismatch ? 'DIFERENCIA' : (isAccountMismatch ? 'OTRA CUENTA' : 'OK')) : 'CONCILIAR'}
                                                                                 </button>
                                                                                 {isTransConfirmed && (isAmountMismatch || isAccountMismatch) && (
                                                                                     <button 
-                                                                                        onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t)}
+                                                                                        onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t, 'addi')}
                                                                                         className="text-[7px] text-blue-500 font-bold hover:underline"
                                                                                     >
                                                                                         ACTUALIZAR
@@ -3007,14 +3057,14 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                                                             <span className={`font-black text-orange-600`}>{formatCOP(t.amount)}</span>
                                                                             <div className="flex flex-col items-end gap-1">
                                                                                 <button 
-                                                                                    onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t)}
+                                                                                    onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t, 'sistecredito')}
                                                                                     className={`px-1.5 py-0.5 rounded text-[7px] font-black uppercase transition-all ${isTransConfirmed ? (isAmountMismatch || isAccountMismatch ? 'bg-red-500 text-white' : 'bg-green-500 text-white') : 'bg-orange-50 text-orange-600 border border-orange-200 hover:bg-orange-600 hover:text-white'}`}
                                                                                 >
                                                                                     {isTransConfirmed ? (isAmountMismatch ? 'DIFERENCIA' : (isAccountMismatch ? 'OTRA CUENTA' : 'OK')) : 'CONCILIAR'}
                                                                                 </button>
                                                                                 {isTransConfirmed && (isAmountMismatch || isAccountMismatch) && (
                                                                                     <button 
-                                                                                        onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t)}
+                                                                                        onClick={() => confirmDailyTotal(item.date, t.amount, 'qr', t, 'sistecredito')}
                                                                                         className="text-[7px] text-blue-500 font-bold hover:underline"
                                                                                     >
                                                                                         ACTUALIZAR
