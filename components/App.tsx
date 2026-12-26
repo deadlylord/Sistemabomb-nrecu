@@ -189,6 +189,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   const [allIncidents, setAllIncidents] = useState<Incident[]>([]);
   const transfersInFlight = useRef(new Set<string>());
   const salesInFlight = useRef(new Set<string>());
+  const layawaysInFlight = useRef(new Set<string>());
   const [activeCart, setActiveCart] = useState<CartItem[]>([]);
   const [heldCarts, setHeldCarts] = useState<HeldCart[]>([]);
   const [inventoryTransfers, setInventoryTransfers] = useState<InventoryTransfer[]>([]);
@@ -1214,8 +1215,20 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   };
 
   const handleCreateLayaway = async (customerName: string, customerPhone: string, invoiceNumber: string, seller: string, initialPayment: { amount: number; method: PaymentMethod; }, saleDate: Date, isPreOrder: boolean, description?: string) => {
-    if (!currentStoreId) throw new Error("Selecciona una sede para crear el encargo.");
+    if (!currentStoreId || !currentUser) throw new Error("Selecciona una sede para crear el encargo.");
+    if (activeCart.length === 0) throw new Error("Agrega al menos una prenda para crear el apartado.");
+    if (initialPayment.method === PaymentMethod.Bono) {
+      throw new Error("Los bonos de regalo no se pueden usar directamente en apartados; úsalos en ventas de contado.");
+    }
+    if (!Number.isFinite(initialPayment.amount) || initialPayment.amount < 0) {
+      throw new Error("El abono inicial debe ser un monto válido mayor o igual a cero.");
+    }
+    const lockKey = `create:${JSON.stringify([currentUser.id, operationalCompanyId, currentStoreId])}`;
+    if (layawaysInFlight.current.has(lockKey)) {
+      throw new Error("El apartado se está guardando. Espera la confirmación.");
+    }
     const startedContext = operationContextRef.current;
+    layawaysInFlight.current.add(lockKey);
 
     try {
         await runTransaction(db, async (transaction) => {
@@ -1228,18 +1241,22 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
             if (typeof dbNextInvoice !== 'number') dbNextInvoice = Number(dbNextInvoice);
             if (isNaN(dbNextInvoice)) dbNextInvoice = 1;
 
-            let finalInvoiceNumber = invoiceNumber;
-            let shouldIncrementStoreCounter = false;
+            const trimmedInvoice = (invoiceNumber || '').trim();
+            let finalInvoiceNumber = trimmedInvoice || String(dbNextInvoice);
+            let shouldIncrementStoreCounter = !trimmedInvoice;
 
-            const inputInvoiceNum = parseInt(invoiceNumber, 10);
+            const inputInvoiceNum = parseInt(trimmedInvoice, 10);
 
             if (!isNaN(inputInvoiceNum) && inputInvoiceNum === dbNextInvoice) {
                 shouldIncrementStoreCounter = true;
             }
 
             await validateTransactionCart(transaction, activeCart, currentStoreId, !isPreOrder);
-            const layawayRef = doc(collection(db, 'layaways'));
             const totalAmount = activeCart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+            if (initialPayment.amount > totalAmount + 0.01) {
+                throw new Error("El abono inicial no puede superar el total del apartado.");
+            }
+            const layawayRef = doc(collection(db, 'layaways'));
             const payment: Payment = { amount: initialPayment.amount, method: initialPayment.method, date: saleDate.toISOString(), seller: seller };
             
             const newLayaway: Layaway = {
@@ -1271,6 +1288,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
                         id: logRef.id,
                         productId: item.id,
                         productName: item.name,
+                        companyId: operationalCompanyId,
                         storeId: currentStoreId,
                         changedBy: seller,
                         timestamp: saleDate.toISOString(),
@@ -1291,43 +1309,78 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     } catch (e) {
         console.error("Layaway transaction failed:", e);
         throw e instanceof Error ? e : new Error("Error al crear abono. Intente nuevamente.");
+    } finally {
+        layawaysInFlight.current.delete(lockKey);
     }
   };
 
   const handleAddPaymentToLayaway = async (layawayId: string, amount: number, method: PaymentMethod, seller: string) => {
-    const layaway = layaways.find(l => l.id === layawayId);
-    if (!layaway) return;
-    const startedContext = operationContextRef.current;
-    let completedTransactionReceipt: Sale | null = null;
-    const newPayment: Payment = { date: new Date().toISOString(), amount, method, seller };
-    const layawayRef = doc(db, 'layaways', layawayId);
-    const newPaidAmount = layaway.paidAmount + amount;
-    const updateData: any = { payments: arrayUnion(newPayment), paidAmount: increment(amount) };
-    
-    // El pago no confirma la llegada de un encargo ni descuenta sus existencias.
-
-    if (newPaidAmount >= layaway.totalAmount && layaway.totalAmount > 0 && layaway.status === 'active') {
-      updateData.status = 'completed';
-      const fullPaymentsList = [...layaway.payments, newPayment];
-      completedTransactionReceipt = {
-          id: layaway.id,
-          invoiceNumber: Number(layaway.invoiceNumber),
-          customerName: layaway.customerName,
-          customerPhone: layaway.customerPhone,
-          items: layaway.items,
-          totalAmount: layaway.totalAmount,
-          payments: fullPaymentsList,
-          seller: seller,
-          createdAt: new Date().toISOString(),
-          storeId: layaway.storeId,
-          companyId: operationalCompanyId,
-      };
+    if (!currentUser) throw new Error("Inicia sesión para registrar un abono.");
+    if (method === PaymentMethod.Bono) {
+      throw new Error("Los bonos de regalo no se pueden usar directamente en apartados; úsalos en ventas de contado.");
     }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error("Ingresa un monto de abono válido mayor a cero.");
+    }
+    const lockKey = `pay:${layawayId}`;
+    if (layawaysInFlight.current.has(lockKey)) {
+      throw new Error("El abono se está guardando. Espera la confirmación.");
+    }
+    const startedContext = operationContextRef.current;
+    layawaysInFlight.current.add(lockKey);
+    let completedTransactionReceipt: Sale | null = null;
+    try {
+      const layawayRef = doc(db, 'layaways', layawayId);
+      const paymentDate = new Date().toISOString();
+      const newPayment: Payment = { date: paymentDate, amount, method, seller };
 
-    await updateDoc(layawayRef, updateData);
-    if (completedTransactionReceipt && operationContextRef.current === startedContext) {
-      setSaleForReceipt(completedTransactionReceipt);
-      setShowReceiptModal(true);
+      await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(layawayRef);
+        if (!snap.exists()) throw new Error("El apartado ya no existe.");
+        const persisted = { ...snap.data(), id: layawayId } as Layaway;
+        assertTenantData('layaways', persisted, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+        if (persisted.status !== 'active' && persisted.status !== 'pre-order') {
+          throw new Error("Este apartado ya no admite abonos.");
+        }
+        const currentPaid = Number(persisted.paidAmount || 0);
+        const total = Number(persisted.totalAmount || 0);
+        const remaining = Math.round((total - currentPaid) * 100) / 100;
+        if (total > 0 && amount > remaining + 0.01) {
+          throw new Error(`El abono (${formatCOP(amount)}) supera el saldo pendiente (${formatCOP(Math.max(0, remaining))}).`);
+        }
+        const persistedPayments = (Array.isArray(persisted.payments) ? persisted.payments : Object.values(persisted.payments || {})) as Payment[];
+        const fullPaymentsList = [...persistedPayments, newPayment];
+        const newPaidAmount = Math.round((currentPaid + amount) * 100) / 100;
+        const updateData: any = {
+          payments: fullPaymentsList,
+          paidAmount: newPaidAmount,
+        };
+        // El pago no confirma la llegada de un encargo ni descuenta sus existencias.
+        if (newPaidAmount >= total - 0.01 && total > 0 && persisted.status === 'active') {
+          updateData.status = 'completed';
+          completedTransactionReceipt = {
+            id: persisted.id,
+            invoiceNumber: Number(persisted.invoiceNumber),
+            customerName: persisted.customerName,
+            customerPhone: persisted.customerPhone,
+            items: persisted.items,
+            totalAmount: persisted.totalAmount,
+            payments: fullPaymentsList,
+            seller: seller,
+            createdAt: paymentDate,
+            storeId: persisted.storeId,
+            companyId: persisted.companyId || operationalCompanyId,
+          };
+        }
+        transaction.update(layawayRef, cleanObject(updateData));
+      });
+
+      if (completedTransactionReceipt && operationContextRef.current === startedContext) {
+        setSaleForReceipt(completedTransactionReceipt);
+        setShowReceiptModal(true);
+      }
+    } finally {
+      layawaysInFlight.current.delete(lockKey);
     }
   };
 
@@ -1703,6 +1756,16 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
               throw new Error('El excedente no coincide con los precios del cambio. Revisa la novedad antes de aprobar.');
             }
           }
+          if (incident.originalSaleId && savedSale) {
+            const remainingSaleItems = (Array.isArray(savedSale.items) ? savedSale.items : Object.values(savedSale.items || {})).map((item: any) => ({ ...item }));
+            for (const ret of (incident.returnedItems || [])) {
+              const idx = remainingSaleItems.findIndex(i => i.id === ret.productId && (ret.price === undefined || i.price === ret.price));
+              if (idx === -1 || Number(remainingSaleItems[idx].quantity || 0) < ret.quantity) {
+                throw new Error('Una prenda devuelta no coincide con la factura original o supera la cantidad facturada.');
+              }
+              remainingSaleItems[idx].quantity -= ret.quantity;
+            }
+          }
           if (operationContextRef.current !== approvalContext) throw new Error('La sede cambió. Vuelve a abrir la novedad.');
             incident.returnedItems?.forEach(item => {
                 transaction.update(doc(db, 'inventory', item.productId), { stock: increment(item.quantity) });
@@ -1711,6 +1774,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
                     id: exchangeInLogRef.id,
                     productId: item.productId,
                     productName: item.productName,
+                    companyId: operationalCompanyId,
                     storeId: incident.storeId,
                     changedBy: currentUser.name,
                     timestamp: new Date().toISOString(),
@@ -1727,6 +1791,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
                     id: exchangeOutLogRef.id,
                     productId: item.productId,
                     productName: item.productName,
+                    companyId: operationalCompanyId,
                     storeId: incident.storeId,
                     changedBy: currentUser.name,
                     timestamp: new Date().toISOString(),
@@ -2164,102 +2229,173 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     }
   };
   
-  const handleUpdateLayaway = async (updatedLayaway: Layaway, originalLayaway: Layaway) => {
+  const handleUpdateLayaway = async (updatedLayaway: Layaway, _originalLayaway: Layaway) => {
       if (!currentUser) return;
-      const batch = writeBatch(db);
-
-      // Si existía un documento duplicado accidental en la colección 'sales' por ediciones anteriores, lo eliminamos
+      const layawayRef = doc(db, 'layaways', updatedLayaway.id);
       const duplicateSaleRef = doc(db, 'sales', updatedLayaway.id);
-      batch.delete(duplicateSaleRef);
 
-      const isOrigActive = originalLayaway.status === 'active' || originalLayaway.status === 'completed';
-      const isNewActive = updatedLayaway.status === 'active' || updatedLayaway.status === 'completed';
-      const itemsChanged = JSON.stringify(originalLayaway.items) !== JSON.stringify(updatedLayaway.items);
+      await runTransaction(db, async (transaction) => {
+          const [layawaySnap, duplicateSaleSnap] = await Promise.all([
+              transaction.get(layawayRef),
+              transaction.get(duplicateSaleRef),
+          ]);
+          if (!layawaySnap.exists()) throw new Error('El apartado ya no existe.');
+          const persisted = { ...layawaySnap.data(), id: updatedLayaway.id } as Layaway;
+          assertTenantData('layaways', persisted, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
 
-      // Liberar stock original solo si antes estuvo reservado y ahora deja de estarlo o cambiaron las prendas
-      if (isOrigActive && (!isNewActive || itemsChanged)) {
-          originalLayaway.items.forEach(item => {
-              if (item && item.id) {
-                  const productRef = doc(db, 'inventory', item.id);
-                  batch.update(productRef, { stock: increment(item.quantity) });
+          const persistedPayments = (Array.isArray(persisted.payments) ? persisted.payments : Object.values(persisted.payments || {})) as Payment[];
+          const updatedPayments = (Array.isArray(updatedLayaway.payments) ? updatedLayaway.payments : Object.values(updatedLayaway.payments || {})) as Payment[];
+          const persistedBono = persistedPayments.filter(p => p?.method === PaymentMethod.Bono);
+          const updatedBono = updatedPayments.filter(p => p?.method === PaymentMethod.Bono);
+          const persistedBonoSum = persistedBono.reduce((s, p) => s + Number(p.amount || 0), 0);
+          const updatedBonoSum = updatedBono.reduce((s, p) => s + Number(p.amount || 0), 0);
+          if (updatedBono.length > persistedBono.length || updatedBonoSum > persistedBonoSum + 0.01) {
+              throw new Error('Los bonos de regalo no se pueden agregar directamente en apartados.');
+          }
 
-                  const logRef = doc(collection(db, 'productHistory'));
-                  const log: ProductHistoryLog = {
-                      id: logRef.id,
-                      productId: item.id,
-                      productName: item.name,
-                      storeId: originalLayaway.storeId,
-                      changedBy: currentUser.name,
-                      timestamp: new Date().toISOString(),
-                      changeType: ProductChangeType.LAYAWAY_DELETED,
-                      stockDelta: item.quantity,
-                      details: `Abono #${originalLayaway.invoiceNumber} editado (producto liberado). Stock devuelto: +${item.quantity}`
-                  };
-                  batch.set(logRef, log);
+          const isOrigReserved = persisted.status === 'active' || persisted.status === 'completed';
+          const isNewReserved = updatedLayaway.status === 'active' || updatedLayaway.status === 'completed';
+          const persistedItems = (Array.isArray(persisted.items) ? persisted.items : Object.values(persisted.items || {})) as CartItem[];
+          const updatedItems = (Array.isArray(updatedLayaway.items) ? updatedLayaway.items : Object.values(updatedLayaway.items || {})) as CartItem[];
+
+          const netDeltas = new Map<string, number>();
+          const itemNames = new Map<string, string>();
+          if (isOrigReserved) {
+              persistedItems.forEach(item => {
+                  if (item?.id) {
+                      netDeltas.set(item.id, (netDeltas.get(item.id) || 0) + Number(item.quantity || 0));
+                      itemNames.set(item.id, item.name);
+                  }
+              });
+          }
+          if (isNewReserved) {
+              updatedItems.forEach(item => {
+                  if (item?.id) {
+                      netDeltas.set(item.id, (netDeltas.get(item.id) || 0) - Number(item.quantity || 0));
+                      itemNames.set(item.id, item.name);
+                  }
+              });
+          }
+
+          const changedIds = Array.from(netDeltas.entries()).filter(([, delta]) => delta !== 0);
+          const productSnaps = new Map<string, any>();
+          for (const [productId] of changedIds) {
+              productSnaps.set(productId, await transaction.get(doc(db, 'inventory', productId)));
+          }
+
+          const verifiedChanges: { productId: string; delta: number; name: string }[] = [];
+          for (const [productId, delta] of changedIds) {
+              const snap = productSnaps.get(productId);
+              const name = itemNames.get(productId) || productId;
+              if (!snap || !snap.exists()) {
+                  if (delta < 0) throw new Error(`La prenda "${name}" ya no existe en el inventario.`);
+                  continue;
               }
-          });
-      }
-
-      // Descontar nuevo stock solo si ahora pasa a estar activo/completado y antes no lo estaba o si cambiaron las prendas
-      if (isNewActive && (!isOrigActive || itemsChanged)) {
-          updatedLayaway.items.forEach(item => {
-              if (item && item.id) {
-                  const productRef = doc(db, 'inventory', item.id);
-                  batch.update(productRef, { stock: increment(-item.quantity) });
-
-                  const logRef = doc(collection(db, 'productHistory'));
-                  const log: ProductHistoryLog = {
-                      id: logRef.id,
-                      productId: item.id,
-                      productName: item.name,
-                      storeId: updatedLayaway.storeId,
-                      changedBy: currentUser.name,
-                      timestamp: new Date().toISOString(),
-                      changeType: ProductChangeType.LAYAWAY_RESERVED,
-                      stockDelta: -item.quantity,
-                      details: `Abono #${updatedLayaway.invoiceNumber} editado (producto reservado). Stock restado: -${item.quantity}`
-                  };
-                  batch.set(logRef, log);
+              const productData = snap.data();
+              assertTenantData('inventory', productData, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+              if (productData.storeId !== persisted.storeId) {
+                  throw new Error(`La prenda "${name}" pertenece a otra sede.`);
               }
-          });
-      }
+              const nextStock = Number(productData.stock || 0) + delta;
+              if (!Number.isFinite(nextStock) || nextStock < 0) {
+                  throw new Error(`No hay stock suficiente para "${name}" al actualizar el apartado.`);
+              }
+              verifiedChanges.push({ productId, delta, name });
+          }
 
-      batch.set(doc(db, 'layaways', updatedLayaway.id), cleanObject(updatedLayaway));
-      await batch.commit();
-  };
+          // Si existía un documento duplicado accidental en la colección 'sales' por ediciones anteriores, lo eliminamos
+          if (duplicateSaleSnap.exists() && (isAdmin || isDeveloper)) {
+              transaction.delete(duplicateSaleRef);
+          }
 
-  const handleDeleteLayaway = async (layawayId: string) => {
-      const layaway = layaways.find(l => l.id === layawayId);
-      if (!layaway || !currentUser) return;
-
-      if (!window.confirm('¿Eliminar abono? Las unidades apartadas volverán al inventario.')) return;
-
-      const batch = writeBatch(db);
-      const layawayRef = doc(db, 'layaways', layawayId);
-      
-      if (layaway.status === 'active' || layaway.status === 'completed') {
-          layaway.items.forEach(item => {
-              const productRef = doc(db, 'inventory', item.id);
-              batch.update(productRef, { stock: increment(item.quantity) });
-              
+          const now = new Date().toISOString();
+          for (const { productId, delta, name } of verifiedChanges) {
+              transaction.update(doc(db, 'inventory', productId), { stock: increment(delta) });
               const logRef = doc(collection(db, 'productHistory'));
               const log: ProductHistoryLog = {
                   id: logRef.id,
-                  productId: item.id,
-                  productName: item.name,
-                  storeId: layaway.storeId,
+                  productId,
+                  productName: name,
+                  companyId: operationalCompanyId,
+                  storeId: persisted.storeId,
                   changedBy: currentUser.name,
-                  timestamp: new Date().toISOString(),
-                  changeType: ProductChangeType.LAYAWAY_DELETED,
-                  stockDelta: item.quantity,
-                  details: `Abono eliminado/cancelado. Stock devuelto: +${item.quantity}`
+                  timestamp: now,
+                  changeType: delta > 0 ? ProductChangeType.LAYAWAY_DELETED : ProductChangeType.LAYAWAY_RESERVED,
+                  stockDelta: delta,
+                  details: delta > 0
+                      ? `Abono #${persisted.invoiceNumber} editado (producto liberado). Stock devuelto: +${delta}`
+                      : `Abono #${updatedLayaway.invoiceNumber} editado (producto reservado). Stock restado: ${delta}`
               };
-              batch.set(logRef, log);
-          });
-      }
+              transaction.set(logRef, log);
+          }
 
-      batch.delete(layawayRef);
-      await batch.commit();
+          transaction.set(layawayRef, cleanObject({ ...updatedLayaway, companyId: persisted.companyId || operationalCompanyId }));
+      });
+  };
+
+  const handleDeleteLayaway = async (layawayId: string) => {
+      if (!currentUser) return;
+      if (!window.confirm('¿Eliminar abono? Las unidades apartadas volverán al inventario.')) return;
+
+      const layawayRef = doc(db, 'layaways', layawayId);
+      const duplicateSaleRef = doc(db, 'sales', layawayId);
+      await runTransaction(db, async (transaction) => {
+          const [layawaySnap, duplicateSaleSnap] = await Promise.all([
+              transaction.get(layawayRef),
+              transaction.get(duplicateSaleRef),
+          ]);
+          if (!layawaySnap.exists()) return;
+          const persisted = { ...layawaySnap.data(), id: layawayId } as Layaway;
+          assertTenantData('layaways', persisted, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+
+          const isReserved = persisted.status === 'active' || persisted.status === 'completed';
+          const restoreByProduct = new Map<string, { quantity: number; name: string }>();
+          if (isReserved) {
+              const items = (Array.isArray(persisted.items) ? persisted.items : Object.values(persisted.items || {})) as CartItem[];
+              items.forEach(item => {
+                  if (item?.id) {
+                      const prev = restoreByProduct.get(item.id);
+                      restoreByProduct.set(item.id, {
+                          quantity: (prev?.quantity || 0) + Number(item.quantity || 0),
+                          name: item.name,
+                      });
+                  }
+              });
+          }
+
+          const productSnaps = new Map<string, any>();
+          for (const productId of restoreByProduct.keys()) {
+              productSnaps.set(productId, await transaction.get(doc(db, 'inventory', productId)));
+          }
+
+          const now = new Date().toISOString();
+          for (const [productId, { quantity, name }] of restoreByProduct.entries()) {
+              const snap = productSnaps.get(productId);
+              if (!snap || !snap.exists()) continue;
+              const productData = snap.data();
+              if (productData.storeId !== persisted.storeId || (productData.companyId && productData.companyId !== operationalCompanyId)) continue;
+              transaction.update(doc(db, 'inventory', productId), { stock: increment(quantity) });
+              const logRef = doc(collection(db, 'productHistory'));
+              const log: ProductHistoryLog = {
+                  id: logRef.id,
+                  productId,
+                  productName: name,
+                  companyId: operationalCompanyId,
+                  storeId: persisted.storeId,
+                  changedBy: currentUser.name,
+                  timestamp: now,
+                  changeType: ProductChangeType.LAYAWAY_DELETED,
+                  stockDelta: quantity,
+                  details: `Abono eliminado/cancelado. Stock devuelto: +${quantity}`
+              };
+              transaction.set(logRef, log);
+          }
+
+          if (duplicateSaleSnap.exists() && (isAdmin || isDeveloper)) {
+              transaction.delete(duplicateSaleRef);
+          }
+          transaction.delete(layawayRef);
+      });
   };
 
   const handleUpdateSale = async (updatedSale: Sale, originalSale: Sale) => {

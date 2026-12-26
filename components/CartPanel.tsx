@@ -486,16 +486,16 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
                         required
                     >
                         <option value="" disabled>Selecciona un método</option>
-                        {Object.values(PaymentMethod).map(method => {
-                            let label = method;
-                            if (method === PaymentMethod.Efectivo && currentStore?.accountLabels?.cash) label = currentStore.accountLabels.cash as PaymentMethod;
+                        {Object.values(PaymentMethod).filter(m => m !== PaymentMethod.Bono).map(method => {
+                            let label: string = method;
+                            if (method === PaymentMethod.Efectivo && currentStore?.accountLabels?.cash) label = currentStore.accountLabels.cash;
                             if ([PaymentMethod.Nequi, PaymentMethod.Daviplata, PaymentMethod.QR].includes(method) && currentStore?.accountLabels?.qr) {
                                 // If it's one of the QR methods, we might want to show the custom QR label
                                 // But usually Nequi/Daviplata are specific. 
                                 // The user said "las cuentas dónde llegan los qr son de diferentes para cada local"
                                 // So maybe they want to rename Nequi/Daviplata too?
                                 // For now let's just use the QR label for the QR method.
-                                if (method === PaymentMethod.QR) label = currentStore.accountLabels.qr as PaymentMethod;
+                                if (method === PaymentMethod.QR) label = currentStore.accountLabels.qr;
                             }
                             if ([PaymentMethod.Tarjeta, PaymentMethod.Sistecredito, PaymentMethod.Addi].includes(method) && currentStore?.accountLabels?.bank) {
                                 // Same for bank

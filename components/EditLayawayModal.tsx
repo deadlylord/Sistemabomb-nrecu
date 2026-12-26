@@ -338,7 +338,7 @@ const EditLayawayModal: React.FC<EditLayawayModalProps> = ({ isOpen, onClose, la
                     <p className="text-xs font-semibold text-gray-400 uppercase">Agregar nuevo abono</p>
                     <input type="number" value={amountInput} onChange={e => setAmountInput(e.target.value)} className="w-full bg-white dark:bg-gray-800 p-2.5 rounded-lg font-bold text-lg border border-gray-300 dark:border-gray-700 outline-none focus:border-accent" placeholder="Monto a abonar"/>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {Object.values(PaymentMethod).map(m => (
+                      {Object.values(PaymentMethod).filter(m => m !== PaymentMethod.Bono).map(m => (
                         <button key={m} type="button" onClick={() => handleAddPayment(m)} className="p-2 bg-gray-200 dark:bg-gray-700 text-xs sm:text-sm font-semibold rounded-lg hover:bg-accent hover:text-white transition-colors">{m}</button>
                       ))}
                     </div>
