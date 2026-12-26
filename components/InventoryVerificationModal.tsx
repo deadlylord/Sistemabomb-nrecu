@@ -21,7 +21,7 @@ interface InventoryVerificationModalProps {
   storeClosedMessage?: string;
   onSaveStockTake: (stockTakeData: Omit<StockTake, 'id' | 'createdAt' | 'storeId'>, applyNow: boolean) => Promise<void>;
   onSaveDetailedDraft: (categoryId: string, counts: Record<string, number>, systemSnapshot: Record<string, number>) => Promise<void>;
-  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>) => Promise<void>;
+  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   onUpdateStoreSettings: (updatedStore: Store) => Promise<void>;
 }
 
@@ -174,10 +174,18 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
       });
 
       const flattenedProductCounts: Record<string, number> = {};
+      const systemSnapshot: Record<string, number> = {};
       Object.values(detailedCounts).forEach(catCounts => {
         Object.entries(catCounts).forEach(([pid, val]) => {
-          const num = parseInt(val, 10);
-          if (!isNaN(num)) flattenedProductCounts[pid] = num;
+          const raw = String(val).trim();
+          if (raw === '') return;
+          const num = Number(raw);
+          if (!Number.isSafeInteger(num) || num < 0) {
+            throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
+          }
+          flattenedProductCounts[pid] = num;
+          const product = storeInventory.find(p => p.id === pid);
+          if (product) systemSnapshot[pid] = product.stock;
         });
       });
       
@@ -186,6 +194,7 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
           cashBase: cashBase ? parseFloat(cashBase) : undefined,
           verification: verificationData,
           productCounts: flattenedProductCounts,
+          systemSnapshot,
           isApplied: isAdmin 
       }, isAdmin);
 
@@ -320,7 +329,7 @@ export const InventoryVerificationModal: React.FC<InventoryVerificationModalProp
           onApplyCounts={(productCounts) => handleApplyDetailedCountsFromModal(activeCategoryForDetails.id, productCounts)}
           isAdmin={isAdmin}
           onSaveDraft={(counts) => handleSaveDraftWithSnapshot(activeCategoryForDetails.id, counts)}
-          onApplyAdjustments={(counts) => onApplyDetailedVerification(activeCategoryForDetails.id, counts)}
+          onApplyAdjustments={(counts, systemSnapshot) => onApplyDetailedVerification(activeCategoryForDetails.id, counts, systemSnapshot)}
           key={`${currentStore?.companyId}:${currentStore?.id}:${activeCategoryForDetails.id}`}
           companyId={currentStore?.companyId}
           storeId={currentStore?.id || storeInventory[0]?.storeId || ''}

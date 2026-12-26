@@ -1517,79 +1517,8 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     if (!window.confirm(confirmMsg)) return;
 
     try {
-      const batch = writeBatch(db);
-
-      // 1. Restaurar stock en Tienda Origen (fromStore)
-      let fromProductRef = doc(db, 'inventory', transfer.productId);
-      let fromProductDoc = await getDoc(fromProductRef);
-      let fromProduct: Product | null = null;
-
-      if (fromProductDoc.exists() && fromProductDoc.data().storeId === transfer.fromStoreId) {
-        fromProduct = { id: fromProductDoc.id, ...fromProductDoc.data() } as Product;
-      } else {
-        const qFrom = query(
-          collection(db, 'inventory'),
-          where('name', '==', transfer.productName),
-          where('storeId', '==', transfer.fromStoreId),
-          limit(1)
-        );
-        const snapFrom = await getDocs(qFrom);
-        if (!snapFrom.empty) {
-          fromProductDoc = snapFrom.docs[0];
-          fromProductRef = fromProductDoc.ref;
-          fromProduct = { id: fromProductDoc.id, ...fromProductDoc.data() } as Product;
-        }
-      }
-
-      if (fromProduct && fromProductRef && fromProductDoc.exists()) {
-        batch.update(fromProductRef, { stock: increment(transfer.quantity) });
-        const outLog = createProductHistoryLog(
-          fromProduct || { id: fromProductRef.id, name: transfer.productName, storeId: transfer.fromStoreId, cost: transfer.productCost, price: 0, categoryId: '', stock: 0 },
-          currentUser.name,
-          ProductChangeType.TRANSFER_DELETED,
-          `+${transfer.quantity} devueltas por anulación/reversión de traslado a ${toStoreName}`,
-          transfer.quantity
-        );
-        batch.set(doc(db, 'productHistory', outLog.id), outLog);
-      }
-
-      // 2. Descontar stock en Tienda Destino (toStore)
-      const qTo = query(
-        collection(db, 'inventory'),
-        where('name', '==', transfer.productName),
-        where('storeId', '==', transfer.toStoreId),
-        limit(1)
-      );
-      const snapTo = await getDocs(qTo);
-      if (!snapTo.empty) {
-        const toProductDoc = snapTo.docs[0];
-        const toProduct = { id: toProductDoc.id, ...toProductDoc.data() } as Product;
-        batch.update(toProductDoc.ref, { stock: increment(-transfer.quantity) });
-        const inLog = createProductHistoryLog(
-          toProduct,
-          currentUser.name,
-          ProductChangeType.TRANSFER_DELETED,
-          `-${transfer.quantity} descontadas por anulación/reversión de traslado desde ${fromStoreName}`,
-          -transfer.quantity
-        );
-        batch.set(doc(db, 'productHistory', inLog.id), inLog);
-      }
-
-      // 3. Eliminar el documento de traslado
-      batch.delete(doc(db, 'inventoryTransfers', transferId));
-
-      // 4. Si existe una novedad asociada (IncidentType.INVENTORY_TRANSFER_REQUEST), también eliminarla
-      const linkedIncidents = incidents.filter(i => 
-        i.type === IncidentType.INVENTORY_TRANSFER_REQUEST &&
-        i.fromStoreId === transfer.fromStoreId &&
-        i.toStoreId === transfer.toStoreId &&
-        (i.productName === transfer.productName || i.productId === transfer.productId)
-      );
-      linkedIncidents.forEach(inc => {
-        batch.delete(doc(db, 'incidents', inc.id));
-      });
-
-      await batch.commit();
+      const incidentId = transferId.startsWith('request_') ? transferId.slice('request_'.length) : undefined;
+      await revertInventoryTransfer({ transferId, incidentId, reason: 'anulación/reversión de traslado' });
       alert('Traslado eliminado y stock revertido correctamente en ambas sedes.');
     } catch (error: any) {
       console.error("Error al anular y eliminar traslado:", error);
@@ -2064,8 +1993,115 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
   };
 
+  const revertInventoryTransfer = async ({ transferId, incidentId, reason }: { transferId?: string; incidentId?: string; reason: string }) => {
+    if (!currentUser || (!isAdmin && !isDeveloper) || recordReadOnly) {
+      throw new Error('No tienes permiso para revertir traslados.');
+    }
+    const resolvedTransferId = transferId || (incidentId ? `request_${incidentId}` : undefined);
+    const resolvedIncidentId = incidentId || (resolvedTransferId?.startsWith('request_') ? resolvedTransferId.slice('request_'.length) : undefined);
+    if (!resolvedTransferId && !resolvedIncidentId) {
+      throw new Error('No se identificó el traslado a revertir.');
+    }
+
+    const scope = { companyId: operationalCompanyId, storeIds: visibleStoreIds };
+    const transferRef = resolvedTransferId ? doc(db, 'inventoryTransfers', resolvedTransferId) : null;
+    const incidentRef = resolvedIncidentId ? doc(db, 'incidents', resolvedIncidentId) : null;
+
+    const hintTransfer = resolvedTransferId ? inventoryTransfers.find(t => t.id === resolvedTransferId) : undefined;
+    const hintIncident = resolvedIncidentId ? incidents.find(i => i.id === resolvedIncidentId) : undefined;
+    const hintToStoreId = hintTransfer?.toStoreId || hintIncident?.toStoreId;
+    const hintFromStoreId = hintTransfer?.fromStoreId || hintIncident?.fromStoreId;
+    const hintName = hintTransfer?.productName || hintIncident?.productName;
+
+    let fallbackFromId: string | undefined;
+    let fallbackToId: string | undefined = hintTransfer?.toProductId;
+    if (!fallbackToId && hintToStoreId && hintName) {
+      const snapTo = await getDocs(query(collection(db, 'inventory'), where('name', '==', hintName), where('storeId', '==', hintToStoreId), limit(2)));
+      if (snapTo.docs.length === 1) fallbackToId = snapTo.docs[0].id;
+    }
+    if (!hintTransfer?.productId && !hintIncident?.productId && hintFromStoreId && hintName) {
+      const snapFrom = await getDocs(query(collection(db, 'inventory'), where('name', '==', hintName), where('storeId', '==', hintFromStoreId), limit(2)));
+      if (snapFrom.docs.length === 1) fallbackFromId = snapFrom.docs[0].id;
+    }
+
+    await runTransaction(db, async transaction => {
+      const [transferSnap, incidentSnap] = await Promise.all([
+        transferRef ? transaction.get(transferRef) : Promise.resolve(null),
+        incidentRef ? transaction.get(incidentRef) : Promise.resolve(null),
+      ]);
+      if (transferId && (!transferSnap || !transferSnap.exists())) return;
+      if (!transferId && incidentId && (!incidentSnap || !incidentSnap.exists())) return;
+
+      const persistedTransfer = transferSnap?.exists() ? { id: transferSnap.id, ...transferSnap.data() } as InventoryTransfer : undefined;
+      const persistedIncident = incidentSnap?.exists() ? { id: incidentSnap.id, ...incidentSnap.data() } as Incident : undefined;
+      if (persistedTransfer) assertTenantData('inventoryTransfers', persistedTransfer, scope);
+      if (persistedIncident) assertTenantData('incidents', persistedIncident, scope);
+
+      const fromStoreId = persistedTransfer?.fromStoreId || persistedIncident?.fromStoreId;
+      const toStoreId = persistedTransfer?.toStoreId || persistedIncident?.toStoreId;
+      const quantity = Number(persistedTransfer?.quantity ?? persistedIncident?.quantity ?? 0);
+      const productName = persistedTransfer?.productName || persistedIncident?.productName || 'Producto';
+      const fromProductId = persistedTransfer?.productId || persistedIncident?.productId || fallbackFromId;
+      const toProductId = persistedTransfer?.toProductId || fallbackToId;
+
+      if (!fromStoreId || !toStoreId || fromStoreId === toStoreId || !visibleStoreIds.has(fromStoreId) || !visibleStoreIds.has(toStoreId)) {
+        throw new Error('Origen y destino deben ser sedes distintas de la empresa activa.');
+      }
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+        throw new Error('La cantidad del traslado a revertir es inválida.');
+      }
+      if (!fromProductId || !toProductId) {
+        throw new Error('No se pudieron identificar exactamente los productos de origen y destino para revertir el traslado.');
+      }
+
+      const fromProductRef = doc(db, 'inventory', fromProductId);
+      const toProductRef = doc(db, 'inventory', toProductId);
+      const [fromProductSnap, toProductSnap] = await Promise.all([
+        transaction.get(fromProductRef),
+        transaction.get(toProductRef),
+      ]);
+      if (!fromProductSnap.exists()) throw new Error('No se encontró el producto en la sede de origen.');
+      if (!toProductSnap.exists()) throw new Error('No se encontró el producto en la sede de destino.');
+
+      const fromProduct = { id: fromProductSnap.id, ...fromProductSnap.data() } as Product;
+      const toProduct = { id: toProductSnap.id, ...toProductSnap.data() } as Product;
+      assertTenantData('inventory', fromProduct, scope);
+      assertTenantData('inventory', toProduct, scope);
+      if (fromProduct.storeId !== fromStoreId || toProduct.storeId !== toStoreId) {
+        throw new Error('Los productos del traslado no coinciden con las sedes registradas.');
+      }
+      if (!Number.isFinite(toProduct.stock) || Number(toProduct.stock) < quantity) {
+        throw new Error('La sede destino no tiene stock suficiente para revertir este traslado.');
+      }
+
+      const fromStoreName = getStoreName(fromStoreId);
+      const toStoreName = getStoreName(toStoreId);
+      transaction.update(fromProductRef, { stock: increment(quantity) });
+      transaction.update(toProductRef, { stock: increment(-quantity) });
+
+      const outLog = createProductHistoryLog(
+        fromProduct,
+        currentUser.name,
+        ProductChangeType.TRANSFER_DELETED,
+        `+${quantity} devueltas por ${reason} a ${toStoreName}`,
+        quantity
+      );
+      const inLog = createProductHistoryLog(
+        toProduct,
+        currentUser.name,
+        ProductChangeType.TRANSFER_DELETED,
+        `-${quantity} descontadas por ${reason} desde ${fromStoreName}`,
+        -quantity
+      );
+      transaction.set(doc(db, 'productHistory', outLog.id), { ...outLog, companyId: operationalCompanyId, ...(resolvedTransferId ? { transferId: resolvedTransferId } : {}) });
+      transaction.set(doc(db, 'productHistory', inLog.id), { ...inLog, companyId: operationalCompanyId, ...(resolvedTransferId ? { transferId: resolvedTransferId } : {}) });
+
+      if (transferRef && transferSnap?.exists()) transaction.delete(transferRef);
+      if (incidentRef && incidentSnap?.exists()) transaction.delete(incidentRef);
+    });
+  };
+
   const handleDeleteIncident = async (incidentId: string) => {
-    if (operationContextRef.current !== contextAtRender) throw new Error('La sede cambió. Vuelve a abrir la novedad.');
     if (operationContextRef.current !== contextAtRender) throw new Error('La sede cambió. Vuelve a abrir la novedad.');
     if (!currentUser) return;
     const incident = incidents.find(i => i.id === incidentId);
@@ -2090,88 +2126,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       if (!window.confirm(confirmMsg)) return;
 
       try {
-        const batch = writeBatch(db);
-
-        // 1.1 Restaurar stock en Tienda Origen (fromStore)
-        if (incident.fromStoreId) {
-          let fromProductRef = incident.productId ? doc(db, 'inventory', incident.productId) : null;
-          let fromProductDoc = fromProductRef ? await getDoc(fromProductRef) : null;
-          let fromProduct: Product | null = null;
-
-          if (fromProductDoc && fromProductDoc.exists() && fromProductDoc.data().storeId === incident.fromStoreId) {
-            fromProduct = { id: fromProductDoc.id, ...fromProductDoc.data() } as Product;
-          } else if (incident.productName) {
-            const qFrom = query(
-              collection(db, 'inventory'),
-              where('name', '==', incident.productName),
-              where('storeId', '==', incident.fromStoreId),
-              limit(1)
-            );
-            const snapFrom = await getDocs(qFrom);
-            if (!snapFrom.empty) {
-              fromProductDoc = snapFrom.docs[0];
-              fromProductRef = fromProductDoc.ref;
-              fromProduct = { id: fromProductDoc.id, ...fromProductDoc.data() } as Product;
-            }
-          }
-
-          if (fromProduct && fromProductRef && fromProductDoc && fromProductDoc.exists()) {
-            batch.update(fromProductRef, { stock: increment(qty) });
-            const log = createProductHistoryLog(
-              fromProduct || { id: fromProductRef.id, name: incident.productName || 'Producto', storeId: incident.fromStoreId, cost: 0, price: 0, categoryId: '', stock: 0 },
-              currentUser.name,
-              ProductChangeType.TRANSFER_DELETED,
-              `+${qty} devueltas por anulación de novedad de traslado a ${toStoreName}`,
-              qty
-            );
-            batch.set(doc(db, 'productHistory', log.id), log);
-          }
-        }
-
-        // 1.2 Descontar stock en Tienda Destino (toStore)
-        if (incident.toStoreId && incident.productName) {
-          const qTo = query(
-            collection(db, 'inventory'),
-            where('name', '==', incident.productName),
-            where('storeId', '==', incident.toStoreId),
-            limit(1)
-          );
-          const snapTo = await getDocs(qTo);
-          if (!snapTo.empty) {
-            const toProductDoc = snapTo.docs[0];
-            const toProduct = { id: toProductDoc.id, ...toProductDoc.data() } as Product;
-            batch.update(toProductDoc.ref, { stock: increment(-qty) });
-            const log = createProductHistoryLog(
-              toProduct,
-              currentUser.name,
-              ProductChangeType.TRANSFER_DELETED,
-              `-${qty} descontadas por anulación de novedad de traslado desde ${fromStoreName}`,
-              -qty
-            );
-            batch.set(doc(db, 'productHistory', log.id), log);
-          }
-        }
-
-        // 1.3 Buscar y eliminar registros en inventoryTransfers asociados
-        if (incident.fromStoreId && incident.toStoreId) {
-          const qTransfers = query(
-            collection(db, 'inventoryTransfers'),
-            where('fromStoreId', '==', incident.fromStoreId),
-            where('toStoreId', '==', incident.toStoreId)
-          );
-          const snapTransfers = await getDocs(qTransfers);
-          snapTransfers.docs.forEach(tDoc => {
-            const tData = tDoc.data();
-            if (tData.productName === incident.productName || tData.productId === incident.productId) {
-              batch.delete(tDoc.ref);
-            }
-          });
-        }
-
-        // 1.4 Eliminar la novedad
-        batch.delete(doc(db, 'incidents', incidentId));
-
-        await batch.commit();
+        await revertInventoryTransfer({ incidentId, reason: 'anulación de novedad de traslado' });
         alert('Novedad eliminada, stock revertido y traslado anulado exitosamente.');
         return;
       } catch (error: any) {
@@ -2703,71 +2658,144 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   const handleSaveStockTake = async (stockTakeData: Omit<StockTake, 'id' | 'createdAt' | 'storeId'>, applyNow: boolean) => {
     assertStoreVerificationOpen();
       if (!currentStoreId || !currentUser) return;
-      const batch = writeBatch(db);
+      const countEntries = Object.entries(stockTakeData.productCounts || {});
+      for (const [, count] of countEntries) {
+        if (!Number.isSafeInteger(count) || count < 0) {
+          throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
+        }
+      }
+      const snapshot = stockTakeData.systemSnapshot;
       const newRef = doc(collection(db, 'stockTakes'));
-      const stockTake: StockTake = cleanObject({ ...stockTakeData, id: newRef.id, createdAt: new Date().toISOString(), storeId: currentStoreId, isApplied: applyNow });
-      batch.set(newRef, stockTake);
-      
-      // Check for inconsistencies (differences in category counts)
-      const inconsistencies = stockTake.verification.filter(v => v.difference !== 0);
-      if (inconsistencies.length > 0 && !isAdmin) {
+      const now = new Date().toISOString();
+      const stockTake: StockTake = cleanObject({ ...stockTakeData, id: newRef.id, createdAt: now, storeId: currentStoreId, companyId: operationalCompanyId, isApplied: applyNow });
+
+      await runTransaction(db, async transaction => {
+        const productSnaps: { pid: string; count: number; ref: any; snap: any }[] = [];
+        if (applyNow && countEntries.length > 0) {
+          for (const [pid, count] of countEntries) {
+            const productRef = doc(db, 'inventory', pid);
+            productSnaps.push({ pid, count, ref: productRef, snap: await transaction.get(productRef) });
+          }
+        }
+
+        const adjustments: { ref: any; product: Product; nextStock: number; delta: number }[] = [];
+        for (const { pid, count, ref, snap } of productSnaps) {
+          if (!snap.exists()) continue;
+          const product = { id: snap.id, ...snap.data() } as Product;
+          assertTenantData('inventory', product, { companyId: operationalCompanyId, storeIds: new Set([currentStoreId]) });
+          if (product.storeId !== currentStoreId) {
+            throw new Error('El conteo contiene un producto de otra sede.');
+          }
+          const currentStock = Number(product.stock || 0);
+          const hasSnapshot = snapshot && Object.prototype.hasOwnProperty.call(snapshot, pid);
+          const delta = hasSnapshot ? count - Number(snapshot[pid]) : count - currentStock;
+          const nextStock = hasSnapshot ? currentStock + delta : count;
+          if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
+            throw new Error(`El stock de "${product.name}" cambió durante el conteo y quedaría en ${nextStock}. Recuenta esta referencia antes de aplicar.`);
+          }
+          if (delta !== 0) adjustments.push({ ref, product, nextStock, delta });
+        }
+        if (adjustments.length > 200) {
+          throw new Error('Este conteo tiene más de 200 ajustes distintos. Aplícalo por categorías para garantizar la transacción.');
+        }
+
+        transaction.set(newRef, stockTake);
+
+        // Check for inconsistencies (differences in category counts)
+        const inconsistencies = stockTake.verification.filter(v => v.difference !== 0);
+        if (inconsistencies.length > 0 && !isAdmin) {
           const incidentRef = doc(collection(db, 'incidents'));
           const details = inconsistencies.map(v => `${v.categoryName}: ${v.difference > 0 ? '+' : ''}${v.difference} prendas`).join(', ');
           const newIncident: Incident = {
-              id: incidentRef.id,
-              type: IncidentType.INVENTORY_INCONSISTENCY,
+            id: incidentRef.id,
+            type: IncidentType.INVENTORY_INCONSISTENCY,
+            status: IncidentStatus.REGISTRADO,
+            description: `Inconsistencia detectada en conteo físico por categorías. Diferencias: ${details}`,
+            createdAt: stockTake.createdAt,
+            sellerName: currentUser.name,
+            storeId: currentStoreId,
+            companyId: operationalCompanyId,
+            history: [{
               status: IncidentStatus.REGISTRADO,
-              description: `Inconsistencia detectada en conteo físico por categorías. Diferencias: ${details}`,
-              createdAt: stockTake.createdAt,
-              sellerName: currentUser.name,
-              storeId: currentStoreId,
-              history: [{
-                  status: IncidentStatus.REGISTRADO,
-                  changedBy: 'Sistema (Automático)',
-                  timestamp: new Date().toISOString(),
-                  notes: `Novedad generada automáticamente por descuadre en inventario reportado por ${currentUser.name}`
-              }]
+              changedBy: 'Sistema (Automático)',
+              timestamp: now,
+              notes: `Novedad generada automáticamente por descuadre en inventario reportado por ${currentUser.name}`
+            }]
           };
-          batch.set(incidentRef, newIncident);
-      }
+          transaction.set(incidentRef, newIncident);
+        }
 
-      if (applyNow && stockTake.productCounts) {
-          Object.entries(stockTake.productCounts).forEach(([pid, count]) => {
-              const productRef = doc(db, 'inventory', pid);
-              const product = inventory.find(p => p.id === pid);
-              if (product) {
-                batch.update(productRef, { stock: count });
-                const log = createProductHistoryLog(product, currentUser.name, ProductChangeType.STOCK_TAKE_APPLIED, `Ajuste de inventario vía conteo físico a ${count} unidades (antes: ${product.stock}).`, count - product.stock);
-                batch.set(doc(db, 'productHistory', log.id), log);
-              }
-          });
-      }
-      await batch.commit();
+        for (const { ref, product, nextStock, delta } of adjustments) {
+          transaction.update(ref, { stock: nextStock });
+          const log = createProductHistoryLog(product, currentUser.name, ProductChangeType.STOCK_TAKE_APPLIED, `Ajuste de inventario vía conteo físico a ${nextStock} unidades (antes: ${product.stock}).`, delta);
+          transaction.set(doc(db, 'productHistory', log.id), { ...log, companyId: operationalCompanyId });
+        }
+      });
+
       if (applyNow) alert("Verificación guardada y stock actualizado correctamente.");
       else alert("Verificación guardada. Pendiente por aplicar por un administrador.");
   };
 
   const handleApplyHistoricalStockTake = async (stockTake: StockTake) => {
-    if (!isAdmin || !stockTake.productCounts || stockTake.isApplied) return;
+    if (!isAdmin || !currentUser || !stockTake.productCounts || stockTake.isApplied) return;
     const cutoff = visibleStores.find(store => store.id === stockTake.storeId)?.inventoryVerificationCutoffMinutes;
     if (cutoff != null && inventoryVerificationClosed(cutoff)) {
         alert(inventoryVerificationClosedMessage(cutoff));
         return;
     }
-    if (window.confirm(`¿Estás seguro de aplicar este conteo físico realizado por ${stockTake.seller}? El stock actual será reemplazado por los valores de este reporte.`)) {
-        const batch = writeBatch(db);
-        Object.entries(stockTake.productCounts).forEach(([pid, count]) => {
-            const productRef = doc(db, 'inventory', pid);
-            const product = inventory.find(p => p.id === pid);
-            if (product) {
-              batch.update(productRef, { stock: count });
-              const log = createProductHistoryLog(product, currentUser.name, ProductChangeType.STOCK_TAKE_APPLIED, `Ajuste diferido de inventario (Conteo del ${new Date(stockTake.createdAt).toLocaleDateString()}) a ${count} unidades (antes: ${product.stock}).`, count - product.stock);
-              batch.set(doc(db, 'productHistory', log.id), log);
-            }
-        });
-        batch.update(doc(db, 'stockTakes', stockTake.id), { isApplied: true });
-        await batch.commit();
-        alert("Stock actualizado exitosamente.");
+    if (!window.confirm(`¿Estás seguro de aplicar este conteo físico realizado por ${stockTake.seller}? El stock será ajustado respetando los movimientos posteriores si existe foto inicial.`)) return;
+
+    try {
+      const stockTakeRef = doc(db, 'stockTakes', stockTake.id);
+      await runTransaction(db, async transaction => {
+        const persistedSnap = await transaction.get(stockTakeRef);
+        if (!persistedSnap.exists()) throw new Error('El conteo físico ya no existe.');
+        const persisted = { id: persistedSnap.id, ...persistedSnap.data() } as StockTake;
+        assertTenantData('stockTakes', persisted, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+        if (persisted.isApplied) throw new Error('Este conteo físico ya fue aplicado.');
+
+        const countEntries = Object.entries(persisted.productCounts || {});
+        for (const [, count] of countEntries) {
+          if (!Number.isSafeInteger(count) || count < 0) {
+            throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
+          }
+        }
+        const productSnaps: { pid: string; count: number; ref: any; snap: any }[] = [];
+        for (const [pid, count] of countEntries) {
+          const productRef = doc(db, 'inventory', pid);
+          productSnaps.push({ pid, count, ref: productRef, snap: await transaction.get(productRef) });
+        }
+
+        const snapshot = persisted.systemSnapshot;
+        const adjustments: { ref: any; product: Product; nextStock: number; delta: number }[] = [];
+        for (const { pid, count, ref, snap } of productSnaps) {
+          if (!snap.exists()) continue;
+          const product = { id: snap.id, ...snap.data() } as Product;
+          assertTenantData('inventory', product, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+          if (product.storeId !== persisted.storeId) continue;
+          const currentStock = Number(product.stock || 0);
+          const hasSnapshot = snapshot && Object.prototype.hasOwnProperty.call(snapshot, pid);
+          const delta = hasSnapshot ? count - Number(snapshot[pid]) : count - currentStock;
+          const nextStock = hasSnapshot ? currentStock + delta : count;
+          if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
+            throw new Error(`El stock de "${product.name}" cambió desde el conteo y quedaría en ${nextStock}. Recuenta esta referencia antes de aplicar.`);
+          }
+          if (delta !== 0) adjustments.push({ ref, product, nextStock, delta });
+        }
+        if (adjustments.length > 200) {
+          throw new Error('Este conteo tiene más de 200 ajustes distintos. Aplícalo por categorías para garantizar la transacción.');
+        }
+
+        for (const { ref, product, nextStock, delta } of adjustments) {
+          transaction.update(ref, { stock: nextStock });
+          const log = createProductHistoryLog(product, currentUser.name, ProductChangeType.STOCK_TAKE_APPLIED, `Ajuste diferido de inventario (Conteo del ${new Date(persisted.createdAt).toLocaleDateString()}) a ${nextStock} unidades (antes: ${product.stock}).`, delta);
+          transaction.set(doc(db, 'productHistory', log.id), { ...log, companyId: operationalCompanyId });
+        }
+        transaction.update(stockTakeRef, { isApplied: true });
+      });
+      alert("Stock actualizado exitosamente.");
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo aplicar el conteo físico.');
     }
   };
 
@@ -2811,23 +2839,52 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     await measureDiagnosticPhase('Borrador: validar y guardar', () => batch.commit());
   };
 
-  const handleApplyDetailedVerification = async (categoryId: string, counts: Record<string, number>) => {
+  const handleApplyDetailedVerification = async (categoryId: string, counts: Record<string, number>, systemSnapshot?: Record<string, number>) => {
     assertStoreVerificationOpen();
     if (!currentStoreId || !currentUser || !isAdmin) return;
-    const batch = writeBatch(db);
-    Object.entries(counts).forEach(([pid, count]) => {
-      const productRef = doc(db, 'inventory', pid);
-      const product = inventory.find(p => p.id === pid && p.storeId === currentStoreId && p.categoryId === categoryId);
-      if (!product || !isOwnInventory(product)) throw new Error('El conteo contiene un producto de otra sede o categoría.');
-      if (product) {
-        batch.update(productRef, { stock: count });
-        const log = createProductHistoryLog(product, currentUser.name, ProductChangeType.STOCK_TAKE_APPLIED, `Ajuste detallado de stock a ${count} unidades por administrador.`, count - product.stock);
-        batch.set(doc(db, 'productHistory', log.id), log);
+    const countEntries = Object.entries(counts);
+    for (const [, count] of countEntries) {
+      if (!Number.isSafeInteger(count) || count < 0) {
+        throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
       }
+    }
+    const draftRef = doc(db, 'pendingDetailedVerifications', `${categoryId}_${currentStoreId}`);
+    await runTransaction(db, async transaction => {
+      const draftSnap = await transaction.get(draftRef);
+      const effectiveSnapshot = systemSnapshot || (draftSnap.exists() ? draftSnap.data().systemSnapshot : undefined);
+      const productSnaps: { pid: string; count: number; ref: any; snap: any }[] = [];
+      for (const [pid, count] of countEntries) {
+        const productRef = doc(db, 'inventory', pid);
+        productSnaps.push({ pid, count, ref: productRef, snap: await transaction.get(productRef) });
+      }
+
+      const adjustments: { ref: any; product: Product; nextStock: number; delta: number }[] = [];
+      for (const { pid, count, ref, snap } of productSnaps) {
+        if (!snap.exists()) throw new Error('El conteo contiene un producto que ya no existe.');
+        const product = { id: snap.id, ...snap.data() } as Product;
+        if (!isOwnInventory(product) || product.storeId !== currentStoreId || product.categoryId !== categoryId) {
+          throw new Error('El conteo contiene un producto de otra sede o categoría.');
+        }
+        const currentStock = Number(product.stock || 0);
+        const hasSnapshot = effectiveSnapshot && Object.prototype.hasOwnProperty.call(effectiveSnapshot, pid);
+        const delta = hasSnapshot ? count - Number(effectiveSnapshot[pid]) : count - currentStock;
+        const nextStock = hasSnapshot ? currentStock + delta : count;
+        if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
+          throw new Error(`El stock de "${product.name}" cambió durante el conteo y quedaría en ${nextStock}. Recuenta esta referencia antes de aplicar.`);
+        }
+        if (delta !== 0) adjustments.push({ ref, product, nextStock, delta });
+      }
+      if (adjustments.length > 200) {
+        throw new Error('Este conteo tiene más de 200 ajustes distintos. Divide la categoría antes de aplicar.');
+      }
+
+      for (const { ref, product, nextStock, delta } of adjustments) {
+        transaction.update(ref, { stock: nextStock });
+        const log = createProductHistoryLog(product, currentUser.name, ProductChangeType.STOCK_TAKE_APPLIED, `Ajuste detallado de stock a ${nextStock} unidades (antes: ${product.stock}) por administrador.`, delta);
+        transaction.set(doc(db, 'productHistory', log.id), { ...log, companyId: operationalCompanyId });
+      }
+      if (draftSnap.exists()) transaction.delete(draftRef);
     });
-    const draftId = `${categoryId}_${currentStoreId}`;
-    batch.delete(doc(db, 'pendingDetailedVerifications', draftId));
-    await batch.commit();
   };
 
   const handleAddDailyNote = async (content: string, seller: string) => {
@@ -3362,6 +3419,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
   const handleUpdatePurchase = async (updatedPurchase: Purchase, _originalQuantity: number, newProductPrice: number) => {
     if (!currentUser) return;
+    if (!Number.isSafeInteger(updatedPurchase.quantity) || updatedPurchase.quantity <= 0) {
+      throw new Error('La cantidad de la compra debe ser un número entero positivo.');
+    }
     const purchaseRef = doc(db, 'purchases', updatedPurchase.id);
     const productRef = doc(db, 'inventory', updatedPurchase.productId);
     const logRef = doc(collection(db, 'productHistory'));
@@ -3371,6 +3431,10 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       if (!existing.exists()) throw new Error('Compra no encontrada.');
       assertTenantData('purchases', existing.data(), { companyId: operationalCompanyId, storeIds: visibleStoreIds });
       if (existing.data().storeId !== updatedPurchase.storeId || existing.data().productId !== updatedPurchase.productId) throw new Error('No se puede cambiar la sede o el producto de una compra existente.');
+      const sent = Number(existing.data().warehouseUnitsSent || 0);
+      if (updatedPurchase.quantity < sent) {
+        throw new Error(`No puedes reducir la compra por debajo de las ${sent} unidades ya enviadas a bodega.`);
+      }
       const product = await transaction.get(productRef);
       if (!product.exists() || product.data().storeId !== updatedPurchase.storeId) throw new Error('Producto de la compra no encontrado en esta sede.');
       const qtyDiff = updatedPurchase.quantity - existing.data().quantity;
@@ -3384,6 +3448,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         id: logRef.id,
         productId: updatedPurchase.productId,
         productName: updatedPurchase.productName,
+        companyId: operationalCompanyId,
         storeId: updatedPurchase.storeId,
         changedBy: currentUser.name,
         timestamp: new Date().toISOString(),
@@ -3404,6 +3469,10 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         const existing = await transaction.get(purchaseRef);
         if (!existing.exists()) return;
         const purchase = existing.data() as Purchase;
+        const sent = Number(purchase.warehouseUnitsSent || 0);
+        if (sent > 0) {
+          throw new Error(`Esta compra tiene ${sent} unidad(es) enviadas a bodega. Revierte primero el movimiento en Bodega antes de eliminar la compra.`);
+        }
         const productRef = doc(db, 'inventory', purchase.productId);
         const product = await transaction.get(productRef);
         if (!product.exists() || product.data().storeId !== purchase.storeId) throw new Error('Producto de la compra no encontrado en esta sede.');
@@ -3416,6 +3485,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
           id: logRef.id,
           productId: purchase.productId,
           productName: purchase.productName,
+          companyId: operationalCompanyId,
           storeId: purchase.storeId,
           changedBy: currentUser.name,
           timestamp: new Date().toISOString(),

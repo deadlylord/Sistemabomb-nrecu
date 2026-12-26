@@ -128,10 +128,10 @@ const InventoryView: React.FC<InventoryViewProps> = ({ companyId, inventory: raw
 
   const handleBulkDiscontinue = async () => {
     const selectedList = inventory.filter(p => selectedIds.has(p.id));
-    const productsWithStock = selectedList.filter(p => !p.isDisabled && p.stock > 0);
+    const productsWithStock = selectedList.filter(p => !p.isDisabled && ownedInventoryUnits(p) > 0);
     
     if (productsWithStock.length > 0) {
-        alert(`No se pueden descontinuar ${productsWithStock.length} productos porque aún tienen stock disponible. Por favor, desmárcalos o ajusta su stock a cero.`);
+        alert(`No se pueden descontinuar ${productsWithStock.length} productos porque aún tienen stock disponible (tienda o bodega). Por favor, desmárcalos o ajusta su stock a cero.`);
         return;
     }
 
@@ -157,7 +157,7 @@ const InventoryView: React.FC<InventoryViewProps> = ({ companyId, inventory: raw
   };
 
   const inconsistentProducts = useMemo(() => {
-    return inventory.filter(p => p.isDisabled && p.stock > 0);
+    return inventory.filter(p => p.isDisabled && ownedInventoryUnits(p) > 0);
   }, [inventory]);
 
   const requestSort = (key: SortConfig['key']) => {

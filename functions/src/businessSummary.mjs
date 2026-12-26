@@ -74,7 +74,7 @@ export function businessContribution(kind, data) {
   let inventoryValue = 0,
     inventoryUnits = 0;
   const invoiceDays = new Set();
-  if (kind === "inventory") {
+  if (kind === "inventory" && !data.isDisabled) {
     inventoryUnits = n(data.stock) + n(data.warehouseUnits);
     inventoryValue = n(data.cost) * inventoryUnits;
   }

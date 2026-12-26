@@ -54,7 +54,7 @@ interface PosViewProps {
   onToggleProductVerification: (productId: string) => void;
   onClearVerifications: () => void;
   onSaveDetailedDraft: (categoryId: string, counts: Record<string, number>, systemSnapshot: Record<string, number>) => Promise<void>;
-  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>) => Promise<void>;
+  onApplyDetailedVerification: (categoryId: string, counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   onUpdateStoreSettings: (updatedStore: Store) => Promise<void>;
   onOpenVerification: () => void;
   giftVouchers: GiftVoucher[];

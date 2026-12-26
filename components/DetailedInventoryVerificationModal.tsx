@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product, Category, PendingDetailedVerification } from '../types';
 import { SearchIcon, CrossIcon, CheckIcon, PackageIcon, EyeIcon, HistoryIcon, TrashIcon, ChevronDownIcon, AlertTriangleIcon, PlusCircleIcon } from './Icons';
 import { db } from '../firebase';
@@ -16,7 +16,7 @@ interface DetailedInventoryVerificationModalProps {
   onApplyCounts: (counts: Record<string, string>) => void;
   isAdmin: boolean;
   onSaveDraft: (counts: Record<string, number>) => Promise<void>;
-  onApplyAdjustments: (counts: Record<string, number>) => Promise<void>;
+  onApplyAdjustments: (counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   storeId: string;
   companyId?: string;
 }
@@ -50,6 +50,7 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
 
   // Audit State
   const [auditModeEntry, setAuditModeEntry] = useState<any | null>(null);
+  const initialSnapshotRef = useRef<Record<string, number>>({});
 
   // FIX: Added missing handleSort function to allow column sorting in the physical count table
   const handleSort = (key: SortKey) => {
@@ -68,6 +69,9 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
     setAuditModeEntry(null);
     setShowHistory(false);
     if (!isOpen) return;
+    const snap: Record<string, number> = {};
+    products.forEach(p => { snap[p.id] = p.stock; });
+    initialSnapshotRef.current = snap;
     setIsLoadingDraft(true);
     const owns = (data: any) => {
       try {
@@ -186,12 +190,17 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
     setIsSaving(true);
     try {
       const counts: Record<string, number> = {};
-      Object.entries(localCounts).forEach(([pid, val]) => {
-        // FIX: Explicitly cast 'val' as string to satisfy parseInt parameter requirements and fix the unknown type assignment error.
-        const n = parseInt(val as string, 10);
-        // FIX: Ensured val is treated as string for parseInt
-        if (!isNaN(n)) counts[pid] = n;
-      });
+      for (const [pid, val] of Object.entries(localCounts)) {
+        const raw = String(val).trim();
+        if (raw === '') continue;
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) || n < 0) {
+          alert('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
+          setIsSaving(false);
+          return;
+        }
+        counts[pid] = n;
+      }
       
       await onSaveDraft(counts);
       onApplyCounts(localCounts);
@@ -228,13 +237,26 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
     setIsSaving(true);
     try {
       const counts: Record<string, number> = {};
-      Object.entries(localCounts).forEach(([pid, val]) => {
-        // FIX: Explicitly cast 'val' as string to satisfy parseInt parameter requirements and fix the unknown type assignment error.
-        const n = parseInt(val as string, 10);
-        // FIX: Ensured val is treated as string for parseInt
-        if (!isNaN(n)) counts[pid] = n;
+      for (const [pid, val] of Object.entries(localCounts)) {
+        const raw = String(val).trim();
+        if (raw === '') continue;
+        const n = Number(raw);
+        if (!Number.isSafeInteger(n) || n < 0) {
+          alert('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
+          return;
+        }
+        counts[pid] = n;
+      }
+      const systemSnapshot: Record<string, number> = draftInfo?.systemSnapshot
+        ? { ...draftInfo.systemSnapshot }
+        : { ...initialSnapshotRef.current };
+      Object.keys(counts).forEach(pid => {
+        if (!Object.prototype.hasOwnProperty.call(systemSnapshot, pid)) {
+          const prod = products.find(p => p.id === pid);
+          if (prod) systemSnapshot[pid] = prod.stock;
+        }
       });
-      await onApplyAdjustments(counts);
+      await onApplyAdjustments(counts, systemSnapshot);
       onApplyCounts(localCounts);
       onClose();
     } catch (e) {
