@@ -27,7 +27,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
   const [isSaving, setIsSaving] = useState(false);
   useEffect(() => { if (isOpen) checkoutId.current = crypto.randomUUID(); }, [isOpen]);
   const close = () => { if (!submitting.current) onClose(); };
-  const [payments, setPayments] = useState<Omit<Payment, 'date' | 'seller'>[]>([]);
+  const [payments, setPayments] = useState<(Omit<Payment, 'date' | 'seller'> & { tenderedAmount?: number })[]>([]);
   const [amountInput, setAmountInput] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -49,7 +49,10 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
   const paymentSurchargeAmount = useMemo(() => payments.reduce((sum, p) => sum + (p.surchargeAmount || 0), 0), [payments]);
   const finalTotal = total + paymentSurchargeAmount;
   const remainingAmount = total - coveredBaseAmount;
-  const change = remainingAmount < 0 ? Math.abs(remainingAmount) : 0;
+  const change = useMemo(
+    () => payments.reduce((sum, p) => sum + Math.max(0, (p.tenderedAmount ?? p.amount) - p.amount), 0),
+    [payments]
+  );
   const isFullyPaid = remainingAmount <= 0;
 
   useEffect(() => {
@@ -121,9 +124,19 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
             return;
         }
 
-        const amountToUse = Math.min(amount, voucher.currentValue, currentRemaining);
+        const alreadyApplied = payments
+            .filter(p => p.method === PaymentMethod.Bono && p.voucherId === voucher.id)
+            .reduce((sum, p) => sum + p.amount, 0);
+        const availableVoucherBalance = Math.max(0, voucher.currentValue - alreadyApplied);
+        if (availableVoucherBalance <= 0) {
+            triggerError("Este bono ya alcanzó su saldo disponible en esta venta.");
+            setIsVoucherValidating(false);
+            return;
+        }
+
+        const amountToUse = Math.min(amount, availableVoucherBalance, currentRemaining);
         if (amountToUse <= 0) {
-            triggerError(`No se puede aplicar el bono. Saldo: ${formatCOP(voucher.currentValue)}, Faltante: ${formatCOP(currentRemaining)}`);
+            triggerError(`No se puede aplicar el bono. Saldo disponible: ${formatCOP(availableVoucherBalance)}, Faltante: ${formatCOP(currentRemaining)}`);
             setIsVoucherValidating(false);
             return;
         }
@@ -144,12 +157,14 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
         const baseAmount = Math.min(amount, currentRemaining);
         const surchargePercent = currentStore?.paymentSurcharges?.[method] || 0;
         const surchargeAmount = Math.round(baseAmount * surchargePercent);
+        const appliedAmount = baseAmount + surchargeAmount;
         setPayments(prev => [...prev, {
-          amount: baseAmount + surchargeAmount,
+          amount: appliedAmount,
           baseAmount,
           method,
           surchargePercent,
-          surchargeAmount
+          surchargeAmount,
+          ...(method === PaymentMethod.Efectivo ? { tenderedAmount: amount } : {}),
         }]);
     }
   };
@@ -189,7 +204,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
         return;
     }
     
-    const finalPayments: Payment[] = payments.map(p => ({
+    const finalPayments: Payment[] = payments.map(({ tenderedAmount: _tendered, ...p }) => ({
         ...p,
         date: saleDate.toISOString(),
         seller: selectedSeller,
