@@ -13,6 +13,19 @@
   }
 }
 
+/* Keep scrolling and card painting scoped to the mobile POS. */
+@media not all and (min-width: 1024px) {
+  main:has(.vestika-pos) {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .vestika-pos [class*="backdrop-blur"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* Existing application and print overrides. */
     :root {
       --color-accent: 255 0 127;

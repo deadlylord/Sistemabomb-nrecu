@@ -63,6 +63,7 @@ import { ViewFiltersProvider } from '../services/viewFilters';
 import AppErrorBoundary from './AppErrorBoundary';
 import VestikaLoader from './VestikaLoader';
 import { useStoreCollection } from '../services/useStoreCollection';
+import type { PurchaseStockSourceState } from '../services/purchaseStock';
 import LoginView from './LoginView';
 const ReportsModal = lazy(() => import('./ReportsView'));
 import { INITIAL_CATEGORIES, INITIAL_PRODUCTS, INITIAL_ROLES, INITIAL_SELLERS, INITIAL_STORES, formatCOP, toTitleCase, generateUniqueSku, normalizeText } from '../constants';
@@ -211,6 +212,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   const [shouldIncludeDisabledProducts, setShouldIncludeDisabledProducts] = useState<boolean>(false);
   const [isGlobalMode, setIsGlobalMode] = useState<boolean>(false);
   const [globalInventoryForSearch, setGlobalInventoryForSearch] = useState<Product[]>([]);
+  const [purchaseStockStatus, setPurchaseStockStatus] = useState<{ key: string; states: Map<string, PurchaseStockSourceState> }>({ key: '', states: new Map() });
   const [verifiedProducts, setVerifiedProducts] = useState<Set<string>>(new Set());
   const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
   const [dashboardDetail, setDashboardDetail] = useState<{ key: string; section?: string } | null>(null);
@@ -418,6 +420,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     setCeoSales([]); setCeoLayaways([]); setCeoPurchases([]); setCeoExpenses([]);
     setIsCeoCenterActivated(false); setCeoSelectedStoreId('all'); setIsReportsModalOpen(false);
     setAllSales([]); setAllLayaways([]); setAllIncidents([]); setGlobalInventoryForSearch([]);
+    setPurchaseStockStatus({ key: '', states: new Map() });
   }, [dataScope]);
   // Store metadata may arrive after the active catalog. Keep authorized rows;
   // the seller listener stays connected and will not resend an unchanged snapshot.
@@ -646,27 +649,61 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
   const liveInventoryStoresRef = useRef<Set<string>>(new Set());
   const needsInventory = (isVerificationModalOpen && !storeVerificationClosed || !summaryOnly && [...(!summaryInventoryMode ? [View.DASHBOARD] : []), View.POS, View.INVENTORY, View.WAREHOUSE, View.INVENTORY_TRANSFER, View.LAYAWAY, View.PURCHASES, View.SETTINGS, View.INCIDENTS, View.ACCOUNTING, View.TAG_SCANNING].includes(currentView));
+  const liveCeo = isAppReady && isAuthReady && !!currentUser && currentView === View.CEO_CENTER && isCeoCenterActivated && ceoActivationScope === dataScope;
   const inventoryStoreKey = scopedStoreLoadingEnabled
-    ? JSON.stringify(isGlobalMode && needsInventory || isReportsModalOpen || currentView === View.PURCHASES ? [...visibleStoreIds].sort() : needsInventory && currentStoreId && visibleStoreIds.has(currentStoreId) ? [currentStoreId] : [])
+    ? JSON.stringify(isGlobalMode && needsInventory || isReportsModalOpen || currentView === View.PURCHASES || (liveCeo && isAdmin) ? [...visibleStoreIds].sort() : needsInventory && currentStoreId && visibleStoreIds.has(currentStoreId) ? [currentStoreId] : [])
     : companyStoreKey;
+  const purchaseStockKey = JSON.stringify([dataScope, inventoryStoreKey]);
+  const purchaseStockStores = useMemo(() => visibleStores.filter(store =>
+    isAdmin || (store.id === currentStoreId && store.id === currentUser?.storeId)
+  ), [visibleStores, isAdmin, currentStoreId, currentUser?.storeId]);
+  const purchaseSearchInventory = useMemo(() => currentView === View.PURCHASES
+    ? globalInventoryForSearch.filter(product => visibleStoreIds.has(product.storeId)) : [],
+    [currentView, globalInventoryForSearch, visibleStoreIds]);
+  // A seller keeps the existing store-only catalogue; without metadata confirmation
+  // we show its last available values, not a confirmed zero for missing products.
+  const purchaseStockStates = useMemo<ReadonlyMap<string, PurchaseStockSourceState>>(() => {
+    if (isAdmin) return purchaseStockStatus.key === purchaseStockKey ? purchaseStockStatus.states : new Map();
+    return new Map(purchaseStockStores.map(store => [store.id, 'unconfirmed'] as const));
+  }, [isAdmin, purchaseStockStatus, purchaseStockKey, purchaseStockStores]);
   useEffect(() => {
-    if (!isOperationalView || !isAdmin || !currentUser || !isAuthReady) return;
+    if (!isOperationalView || !isAdmin || !currentUser || !isAuthReady) {
+      setPurchaseStockStatus(previous => previous.key ? { key: '', states: new Map() } : previous);
+      return;
+    }
     let active = true;
     const storeIds: string[] = JSON.parse(inventoryStoreKey);
-    const unsubscribers = storeIds.map(storeId => onSnapshot(query(collection(db, 'inventory'), where('storeId', '==', storeId)), snapshot => {
+    const delivered = new Set<string>();
+    setPurchaseStockStatus({ key: purchaseStockKey, states: new Map() });
+    const updateStockStatus = (storeId: string, status: PurchaseStockSourceState) => {
       if (!active) return;
-      const storeInventory = snapshot.docs.map(document => ({ ...document.data(), id: document.id } as Product)).filter(isOwnInventory);
-      liveInventoryStoresRef.current.add(storeId);
-      inventoryByStoreRef.current.set(storeId, storeInventory);
-      setGlobalInventoryForSearch(storeIds.flatMap(id => inventoryByStoreRef.current.get(id) || []));
-      if (currentStoreIdRef.current === storeId) setInventory(storeInventory);
-    }, error => console.error(`Error loading inventory for store ${storeId}:`, error)));
-    return () => {
-      active = false;
-      storeIds.forEach(storeId => liveInventoryStoresRef.current.delete(storeId));
-      unsubscribers.forEach(unsubscribe => unsubscribe());
+      setPurchaseStockStatus(previous => {
+        if (previous.key !== purchaseStockKey || previous.states.get(storeId) === status) return previous;
+        const states = new Map(previous.states);
+        states.set(storeId, status);
+        return { key: purchaseStockKey, states };
+      });
     };
-  }, [isOperationalView, isAdmin, currentUser?.id, inventoryStoreKey, dataScope, isAuthReady]);
+    const unsubscribers = storeIds.map(storeId => onSnapshot(query(collection(db, 'inventory'), where('storeId', '==', storeId)), { includeMetadataChanges: true }, snapshot => {
+      if (!active) return;
+      // Metadata-only events confirm an existing listener's data; do not rebuild
+      // the catalogue or start another query when only synchronization changes.
+      if (!delivered.has(storeId) || snapshot.docChanges().length > 0) {
+        delivered.add(storeId);
+        liveInventoryStoresRef.current.add(storeId);
+        const storeInventory = snapshot.docs.map(document => ({ ...document.data(), id: document.id } as Product)).filter(isOwnInventory);
+        inventoryByStoreRef.current.set(storeId, storeInventory);
+        setGlobalInventoryForSearch(storeIds.flatMap(id => inventoryByStoreRef.current.get(id) || []));
+        if (currentStoreIdRef.current === storeId) setInventory(storeInventory);
+      }
+      updateStockStatus(storeId, snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites ? 'unconfirmed' : 'ready');
+    }, error => {
+      liveInventoryStoresRef.current.delete(storeId);
+      updateStockStatus(storeId, 'error');
+      console.error(`Error loading inventory for store ${storeId}:`, error);
+    }));
+    return () => { active = false; storeIds.forEach(id => liveInventoryStoresRef.current.delete(id)); unsubscribers.forEach(unsubscribe => unsubscribe()); };
+  }, [isOperationalView, isAdmin, currentUser?.id, inventoryStoreKey, dataScope, isAuthReady, purchaseStockKey]);
 
 
   const liveAnalytics = !!currentUser && isAdmin && (isReportsModalOpen || !scopedStoreLoadingEnabled && currentView === View.DASHBOARD && !summaryOnly);
@@ -674,9 +711,19 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   useCompanyCollection('sales', companyStoreIds, dataScope, liveAnalytics, setAllSales);
   useCompanyCollection('layaways', companyStoreIds, dataScope, liveAnalytics, setAllLayaways);
   useCompanyCollection('incidents', companyStoreIds, dataScope, liveAnalytics, setAllIncidents);
-  const liveCeo = isAppReady && isAuthReady && !!currentUser && currentView === View.CEO_CENTER && isCeoCenterActivated && ceoActivationScope === dataScope;
   const ceoStoreIds = ceoSelectedStoreId === 'all' ? companyStoreIds : companyStoreIds.filter(id => id === ceoSelectedStoreId);
-  useCompanyCollection('sales', ceoStoreIds, dataScope, liveCeo, setCeoSales);
+  const ceoSalesStatus = useCompanyCollection('sales', ceoStoreIds, dataScope, liveCeo, setCeoSales, ceoStoreIds, true);
+  // Non-admin sessions can only use the assigned store, even in the consolidated view.
+  const [ceoLocalInventory, setCeoLocalInventory] = useState<Product[]>([]);
+  const localIds = !isAdmin && currentUser?.storeId && visibleStoreIds.has(currentUser.storeId)
+    && currentStoreId === currentUser.storeId ? [currentUser.storeId] : [];
+  const localStockStatus = useCompanyCollection('inventory', localIds, dataScope, liveCeo && !isAdmin, setCeoLocalInventory, localIds, true);
+  const ceoStockStates = isAdmin
+    ? companyStoreIds.map(id => purchaseStockStates.get(id))
+    : localIds.map(id => localStockStatus[id]);
+  const ceoInventoryStatus = !ceoStockStates.length || ceoStockStates.includes('error')
+    || (!isAdmin && ceoStoreIds.some(id => !localIds.includes(id))) ? 'error'
+    : ceoStockStates.every(state => state === 'ready') ? 'ready' : 'loading';
   useCompanyCollection('layaways', ceoStoreIds, dataScope, liveCeo, setCeoLayaways);
   useCompanyCollection('purchases', ceoStoreIds, dataScope, liveCeo, setCeoPurchases);
   useCompanyCollection('expenses', ceoStoreIds, dataScope, liveCeo, setCeoExpenses);
@@ -4151,7 +4198,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
           userId: currentUser.id,
           companyId: operationalCompanyId,
           storeIds: new Set(visibleStores.filter(store => (warehouseAdmin || store.id === currentUser.storeId) && !store.isDisabled && store.status !== 'inactive').map(store => store.id)),
-        } : undefined} purchases={purchases} inventory={inventory} allInventoryForSearch={globalInventoryForSearch.filter(p => visibleStoreIds.has(p.storeId))} categories={categories} stores={visibleStores} currentStoreId={currentStoreId || ''} onMultiStorePurchase={handleMultiStorePurchase} onUpdatePurchase={handleUpdatePurchase} onDeletePurchase={handleDeletePurchase} onUpdateProduct={handleUpdateProduct} onLoadFullHistory={() => setLoadFullPurchases(true)} isFullHistoryLoaded={loadFullPurchases} />}
+        } : undefined} purchases={purchases} inventory={inventory} allInventoryForSearch={purchaseSearchInventory} stockInventory={isAdmin ? purchaseSearchInventory : inventory} stockStores={purchaseStockStores} stockCompanyId={operationalCompanyId} stockStates={purchaseStockStates} showWarehouseStock={warehouseAdmin || operationPermissions.includes(View.WAREHOUSE)} categories={categories} stores={visibleStores} currentStoreId={currentStoreId || ''} onMultiStorePurchase={handleMultiStorePurchase} onUpdatePurchase={handleUpdatePurchase} onDeletePurchase={handleDeletePurchase} onUpdateProduct={handleUpdateProduct} onLoadFullHistory={() => setLoadFullPurchases(true)} isFullHistoryLoaded={loadFullPurchases} />}
         {currentView === View.SELLERS && <SellersView sellers={visibleSellers.filter(user => isOwner || user.id !== PLATFORM_OWNER_USER_ID && user.platformRole !== 'developer')} roles={visibleRoles} stores={visibleStores} onAddSeller={handleAddSeller} onUpdateSeller={handleUpdateSeller} onDeleteSeller={handleDeleteSeller} onToggleSellerStatus={handleToggleSellerStatus} isDeveloper={false} />}
         {currentView === View.STORES && <StoresView stores={visibleStores} onAddStore={handleAddStore} onUpdateStore={handleUpdateStore} onDeleteStore={handleDeleteStore} isDeveloper={isDeveloper} />}
         {currentView === View.CUSTOMERS && <CustomersView key={`${dataScope}:${currentStoreId}`} companyId={operationalCompanyId} storeId={currentStoreId || ''} sales={sales} layaways={layaways} allCustomers={customers} onBulkAddCustomers={handleBulkAddCustomers} onUpdateCustomer={handleUpdateCustomer} />}
@@ -4237,8 +4284,10 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
             selectedStoreId={ceoSelectedStoreId}
             onSelectStore={setCeoSelectedStoreId}
             sales={ceoSales}
+            salesStatusByStore={ceoSalesStatus}
+            inventoryStatus={ceoInventoryStatus}
             layaways={ceoLayaways}
-            inventory={isAdmin ? globalInventoryForSearch.filter(p => visibleStoreIds.has(p.storeId)) : inventory}
+            inventory={ceoInventoryStatus !== 'ready' ? [] : isAdmin ? globalInventoryForSearch.filter(p => visibleStoreIds.has(p.storeId)) : ceoLocalInventory}
             purchases={ceoPurchases}
             expenses={ceoExpenses}
             stores={visibleStores}
