@@ -178,6 +178,10 @@ test('handleUpdateLayaway blocks Bono addition and negative stock; handleDeleteL
     /bonos de regalo/i
   );
   await assert.rejects(
+    updateLayaway({ ...base, paidAmount: 50 }, { ...base, paidAmount: 10 }),
+    /fue modificado mientras lo editabas/
+  );
+  await assert.rejects(
     updateLayaway({ ...base, items: [{ id: 'p', name: 'P', quantity: 5, price: 50 }] }, base),
     /No hay stock suficiente/
   );
@@ -188,6 +192,87 @@ test('handleUpdateLayaway blocks Bono addition and negative stock; handleDeleteL
   assert.equal(f.records.get('inventory/p').stock, 2);
   assert.equal(f.records.has('layaways/l1'), false);
   assert.equal(f.records.has('sales/l1'), false);
+});
+
+test('handleUpdateIncident preserves CAMBIO_PROCESADO fields transactionally even against a stale edit', async () => {
+  const section = appSource.slice(
+    appSource.indexOf('  const handleUpdateIncident ='),
+    appSource.indexOf('  const revertInventoryTransfer =')
+  );
+  const { code } = await transform(section, { loader: 'ts' });
+  const ctx = {};
+  const persisted = {
+    id: 'inc1', companyId: 'a', storeId: 'a1', type: shared.IncidentType.PRODUCT_EXCHANGE,
+    status: shared.IncidentStatus.CAMBIO_PROCESADO, adjustmentAmount: 25000, paymentMethod: 'Efectivo',
+    originalSaleId: 's1', returnedItems: [{ productId: 'old', quantity: 1 }], takenItems: [{ productId: 'new', quantity: 1 }],
+    description: 'Original', history: [],
+  };
+  const f = createMemoryDb([['incidents/inc1', persisted]]);
+  const updateIncident = new Function('scope', `with(scope){${code};return handleUpdateIncident;}`)({
+    ...shared, ...f.helpers, operationContextRef: { current: ctx }, contextAtRender: ctx,
+    operationalCompanyId: 'a', visibleStoreIds: new Set(['a1']),
+    currentUser: { name: 'Admin' }, incidents: [{ ...persisted, status: shared.IncidentStatus.CAMBIO_SOLICITADO }],
+  });
+  await updateIncident({
+    ...persisted, status: shared.IncidentStatus.CAMBIO_SOLICITADO, adjustmentAmount: 0,
+    returnedItems: [], takenItems: [], description: 'Nota actualizada',
+  });
+  const saved = f.records.get('incidents/inc1');
+  assert.equal(saved.status, shared.IncidentStatus.CAMBIO_PROCESADO);
+  assert.equal(saved.adjustmentAmount, 25000);
+  assert.deepEqual(saved.returnedItems, persisted.returnedItems);
+  assert.deepEqual(saved.takenItems, persisted.takenItems);
+  assert.equal(saved.description, 'Nota actualizada');
+});
+
+test('EditLayawayModal awaits onUpdateLayaway and stays open if save rejects', async () => {
+  const prevDocument = globalThis.document;
+  globalThis.document = { body: {} };
+  const editBundle = await build({
+    entryPoints: ['components/EditLayawayModal.tsx'],
+    bundle: true, write: false, format: 'esm', platform: 'node', external: ['react'],
+    plugins: [{
+      name: 'portal-for-component-test',
+      setup(b) {
+        b.onResolve({ filter: /^react-dom$/ }, () => ({ path: 'react-dom', namespace: 'portal' }));
+        b.onLoad({ filter: /.*/, namespace: 'portal' }, () => ({ contents: 'export const createPortal = children => children;' }));
+      },
+    }],
+  });
+  const editPath = join(tempDir, 'EditLayawayModal.mjs');
+  await writeFile(editPath, editBundle.outputFiles[0].text);
+  const { default: EditLayawayModal } = await import(pathToFileURL(editPath).href);
+  let closed = false;
+  const alerts = [];
+  const prevAlert = globalThis.alert;
+  globalThis.alert = msg => alerts.push(msg);
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(EditLayawayModal, {
+        isOpen: true, onClose: () => { closed = true; },
+        layaway: {
+          id: 'l1', invoiceNumber: '10', storeId: 'a1', status: 'active',
+          customerName: 'Ana', customerPhone: '3001234567', seller: 'V1',
+          createdAt: '2026-10-01T12:00:00Z', totalAmount: 50000, paidAmount: 20000,
+          items: [{ id: 'p1', name: 'Blusa', quantity: 1, price: 50000 }],
+          payments: [{ amount: 20000, method: shared.PaymentMethod.Efectivo, date: '2026-10-01T12:00:00Z', seller: 'V1' }],
+        },
+        sellers: [{ id: 's1', name: 'V1', storeId: 'a1', roleId: 'r1' }],
+        inventory: [],
+        onUpdateLayaway: async () => { throw new Error('Conflicto concurrente'); },
+      }));
+    });
+    await act(async () => {
+      await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} });
+    });
+    assert.equal(closed, false);
+    assert.match(alerts[0] || '', /Conflicto concurrente/);
+    await act(async () => renderer.unmount());
+  } finally {
+    globalThis.alert = prevAlert;
+    globalThis.document = prevDocument;
+  }
 });
 
 test('handleApproveIncident rejects returned item missing from original invoice or exceeding quantity', async () => {

@@ -3,7 +3,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { DEFAULT_COMPANY_ID, Seller, Sale, Layaway, LoginRecord, Role, Product, Store, PaymentMethod, Payment } from '../types';
 import { formatCOP } from '../constants';
 import { SparklesIcon, DollarIcon, BuildingStorefrontIcon } from './Icons';
-import { isTenantAdministrator, resolveTenantRole } from '../services/tenantIdentity';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
 import { inPayrollScope, payrollDate } from '../services/payrollScope';
 
 interface ChristmasCommissionsViewProps {
@@ -62,7 +62,7 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
   const inScope = (record: { storeId?: string; companyId?: string }) => {
     if (!hasScope) return true;
     if (effectiveStoreId) return inPayrollScope(record, { storeId: effectiveStoreId, companyId: effectiveCompanyId });
-    return !record.companyId || record.companyId === effectiveCompanyId;
+    return (record.companyId || DEFAULT_COMPANY_ID) === effectiveCompanyId;
   };
 
   // Filter out disabled sellers and administrators
@@ -70,20 +70,17 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
       if (!roles || !sellers) return [];
       return sellers.filter(s => {
         if (s.isDisabled || !inScope(s)) return false;
-        const role = resolveTenantRole(s, roles, stores) || (stores.length === 0 ? roles.find(r => r.id === s.roleId) : undefined);
-        return !isTenantAdministrator(role);
+        return !isUserTenantAdministrator(s, roles, stores, effectiveCompanyId);
       });
-  }, [sellers, roles, stores, companyId, currentStore?.id]);
+  }, [sellers, roles, stores, effectiveCompanyId, effectiveStoreId]);
 
   const scopedSales = useMemo(() => sales.filter(inScope), [sales, companyId, currentStore?.id]);
   const scopedLayaways = useMemo(() => layaways.filter(inScope), [layaways, companyId, currentStore?.id]);
   const scopedLogins = useMemo(() => loginHistory.filter(inScope), [loginHistory, companyId, currentStore?.id]);
 
   useEffect(() => {
-      if (eligibleSellers.length > 0 && visibleSellerNames.length === 0) {
-          setVisibleSellerNames(eligibleSellers.map(s => s.name));
-      }
-  }, [eligibleSellers]);
+      setVisibleSellerNames(eligibleSellers.map(s => s.name));
+  }, [effectiveCompanyId, effectiveStoreId, eligibleSellers]);
 
   const toggleSellerVisibility = (name: string) => {
       setVisibleSellerNames(prev => 

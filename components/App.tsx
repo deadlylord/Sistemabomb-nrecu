@@ -1565,8 +1565,8 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
     try {
       const incidentId = transferId.startsWith('request_') ? transferId.slice('request_'.length) : undefined;
-      await revertInventoryTransfer({ transferId, incidentId, reason: 'anulación/reversión de traslado' });
-      alert('Traslado eliminado y stock revertido correctamente en ambas sedes.');
+      const reverted = await revertInventoryTransfer({ transferId, incidentId, reason: 'anulación/reversión de traslado' });
+      if (reverted) alert('Traslado eliminado y stock revertido correctamente en ambas sedes.');
     } catch (error: any) {
       console.error("Error al anular y eliminar traslado:", error);
       alert(`Error al eliminar traslado: ${error.message}`);
@@ -2019,28 +2019,45 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       });
       return;
     }
-    const batch = writeBatch(db);
+    const editContext = operationContextRef.current;
+    const incidentRef = doc(db, 'incidents', incident.id);
+    await runTransaction(db, async transaction => {
+      if (operationContextRef.current !== editContext) throw new Error('La sede cambió. Vuelve a abrir la novedad.');
+      const snapshot = await transaction.get(incidentRef);
+      if (!snapshot.exists()) throw new Error('La novedad ya no existe.');
+      const saved = { ...snapshot.data(), id: incident.id } as Incident;
+      assertTenantData('incidents', saved, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+      if (saved.storeId !== incident.storeId) throw new Error('La novedad no pertenece a esta sede.');
 
-    if (existingIncident && existingIncident.status !== incident.status) {
-        incident.history = [
-            ...(incident.history || []),
-            {
-                status: incident.status,
-                changedBy: currentUser?.name || 'Sistema',
-                timestamp: new Date().toISOString(),
-                notes: 'Estado actualizado manualmente por administrador'
-            }
-        ];
-
-    }
-    batch.set(doc(db, 'incidents', incident.id), cleanObject(incident), { merge: true }); 
-    await batch.commit();
+      const updates: any = cleanObject({ ...incident });
+      if (saved.type === IncidentType.PRODUCT_EXCHANGE && saved.status === IncidentStatus.CAMBIO_PROCESADO) {
+        updates.status = saved.status;
+        updates.originalSaleId = saved.originalSaleId;
+        updates.originalSaleInvoiceNumber = saved.originalSaleInvoiceNumber;
+        updates.returnedItems = saved.returnedItems;
+        updates.takenItems = saved.takenItems;
+        updates.adjustmentAmount = saved.adjustmentAmount;
+        updates.adjustmentType = saved.adjustmentType;
+        updates.paymentMethod = saved.paymentMethod;
+      }
+      const finalStatus = updates.status ?? saved.status;
+      const nextHistory = finalStatus === saved.status ? (saved.history || []) : [
+        ...(saved.history || []),
+        {
+          status: finalStatus,
+          changedBy: currentUser?.name || 'Sistema',
+          timestamp: new Date().toISOString(),
+          notes: 'Estado actualizado manualmente por administrador'
+        }
+      ];
+      transaction.set(incidentRef, cleanObject({ ...updates, history: nextHistory }), { merge: true });
+    });
 
     // Shared subscriptions deliver the committed change in its original scope.
 
   };
 
-  const revertInventoryTransfer = async ({ transferId, incidentId, reason }: { transferId?: string; incidentId?: string; reason: string }) => {
+  const revertInventoryTransfer = async ({ transferId, incidentId, reason }: { transferId?: string; incidentId?: string; reason: string }): Promise<boolean> => {
     if (!currentUser || (!isAdmin && !isDeveloper) || recordReadOnly) {
       throw new Error('No tienes permiso para revertir traslados.');
     }
@@ -2071,6 +2088,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       if (snapFrom.docs.length === 1) fallbackFromId = snapFrom.docs[0].id;
     }
 
+    let reverted = false;
     await runTransaction(db, async transaction => {
       const [transferSnap, incidentSnap] = await Promise.all([
         transferRef ? transaction.get(transferRef) : Promise.resolve(null),
@@ -2083,13 +2101,16 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       const persistedIncident = incidentSnap?.exists() ? { id: incidentSnap.id, ...incidentSnap.data() } as Incident : undefined;
       if (persistedTransfer) assertTenantData('inventoryTransfers', persistedTransfer, scope);
       if (persistedIncident) assertTenantData('incidents', persistedIncident, scope);
+      if (persistedIncident && (!persistedTransfer || (!transferId && incidentId)) && persistedIncident.status !== IncidentStatus.TRASLADO_COMPLETADO) {
+        throw new Error('Esta novedad de traslado no está en estado completado y no puede revertirse.');
+      }
 
       const fromStoreId = persistedTransfer?.fromStoreId || persistedIncident?.fromStoreId;
       const toStoreId = persistedTransfer?.toStoreId || persistedIncident?.toStoreId;
       const quantity = Number(persistedTransfer?.quantity ?? persistedIncident?.quantity ?? 0);
-      const productName = persistedTransfer?.productName || persistedIncident?.productName || 'Producto';
       const fromProductId = persistedTransfer?.productId || persistedIncident?.productId || fallbackFromId;
       const toProductId = persistedTransfer?.toProductId || fallbackToId;
+      const usedNameFallback = (!persistedTransfer?.productId && !persistedIncident?.productId) || !persistedTransfer?.toProductId;
 
       if (!fromStoreId || !toStoreId || fromStoreId === toStoreId || !visibleStoreIds.has(fromStoreId) || !visibleStoreIds.has(toStoreId)) {
         throw new Error('Origen y destino deben ser sedes distintas de la empresa activa.');
@@ -2116,6 +2137,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       assertTenantData('inventory', toProduct, scope);
       if (fromProduct.storeId !== fromStoreId || toProduct.storeId !== toStoreId) {
         throw new Error('Los productos del traslado no coinciden con las sedes registradas.');
+      }
+      if (usedNameFallback && (fromProduct.name || '').trim().toLowerCase() !== (toProduct.name || '').trim().toLowerCase()) {
+        throw new Error('Los nombres de los productos de origen y destino no coinciden para revertir el traslado por nombre.');
       }
       if (!Number.isFinite(toProduct.stock) || Number(toProduct.stock) < quantity) {
         throw new Error('La sede destino no tiene stock suficiente para revertir este traslado.');
@@ -2145,7 +2169,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
       if (transferRef && transferSnap?.exists()) transaction.delete(transferRef);
       if (incidentRef && incidentSnap?.exists()) transaction.delete(incidentRef);
+      reverted = true;
     });
+    return reverted;
   };
 
   const handleDeleteIncident = async (incidentId: string) => {
@@ -2173,14 +2199,19 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       if (!window.confirm(confirmMsg)) return;
 
       try {
-        await revertInventoryTransfer({ incidentId, reason: 'anulación de novedad de traslado' });
-        alert('Novedad eliminada, stock revertido y traslado anulado exitosamente.');
+        const reverted = await revertInventoryTransfer({ incidentId, reason: 'anulación de novedad de traslado' });
+        if (reverted) alert('Novedad eliminada, stock revertido y traslado anulado exitosamente.');
         return;
       } catch (error: any) {
         console.error("Error al revertir traslado desde novedad:", error);
         alert(`Error al eliminar novedad: ${error.message}`);
         return;
       }
+    }
+
+    if ((!isAdmin && !isDeveloper) || recordReadOnly) {
+      alert('No tienes permiso para eliminar novedades.');
+      return;
     }
 
     // 2. Si es una novedad de prenda dañada que estaba en arreglo
@@ -2196,6 +2227,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
             const incidentSnapshot = await transaction.get(incidentRef);
             if (!incidentSnapshot.exists()) return;
             const saved = { ...incidentSnapshot.data(), id: incidentId } as Incident;
+            assertTenantData('incidents', saved, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
             if (saved.type !== IncidentType.DAMAGED || saved.status !== IncidentStatus.EN_ARREGLO_CAMBIO || saved.damagedReceipt || !saved.productId) return;
             const productRef = doc(db, 'inventory', saved.productId);
             const productSnapshot = await transaction.get(productRef);
@@ -2227,7 +2259,13 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
     // 3. Novedades estándar
     if (window.confirm('¿Eliminar novedad permanentemente?')) {
-      await deleteDoc(doc(db, 'incidents', incidentId));
+      try {
+        assertTenantData('incidents', incident, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+        await deleteDoc(doc(db, 'incidents', incidentId));
+      } catch (error: any) {
+        console.error('Error al eliminar novedad:', error);
+        alert(`Error al eliminar novedad: ${error?.message || 'No se pudo eliminar la novedad.'}`);
+      }
     }
   };
   
@@ -2247,6 +2285,23 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
           const persistedPayments = (Array.isArray(persisted.payments) ? persisted.payments : Object.values(persisted.payments || {})) as Payment[];
           const updatedPayments = (Array.isArray(updatedLayaway.payments) ? updatedLayaway.payments : Object.values(updatedLayaway.payments || {})) as Payment[];
+          const persistedItems = (Array.isArray(persisted.items) ? persisted.items : Object.values(persisted.items || {})) as CartItem[];
+          const updatedItems = (Array.isArray(updatedLayaway.items) ? updatedLayaway.items : Object.values(updatedLayaway.items || {})) as CartItem[];
+
+          if (_originalLayaway && _originalLayaway.id === updatedLayaway.id) {
+              const origPayments = (Array.isArray(_originalLayaway.payments) ? _originalLayaway.payments : Object.values(_originalLayaway.payments || {})) as Payment[];
+              const origItems = (Array.isArray(_originalLayaway.items) ? _originalLayaway.items : Object.values(_originalLayaway.items || {})) as CartItem[];
+              const qtyKey = (list: CartItem[]) => {
+                  const map = new Map<string, number>();
+                  list.forEach(item => { if (item?.id) map.set(item.id, (map.get(item.id) || 0) + Number(item.quantity || 0)); });
+                  return JSON.stringify([...map.entries()].sort((a, b) => a[0].localeCompare(b[0])));
+              };
+              const paidDiff = Math.abs(Number(persisted.paidAmount || 0) - Number(_originalLayaway.paidAmount || 0));
+              if (persisted.status !== _originalLayaway.status || persistedPayments.length !== origPayments.length || paidDiff > 0.01 || qtyKey(persistedItems) !== qtyKey(origItems)) {
+                  throw new Error('Este apartado fue modificado mientras lo editabas (por ejemplo, se registró un abono o cambió de estado). Cierra y vuelve a abrirlo para evitar sobrescribir cambios.');
+              }
+          }
+
           const persistedBono = persistedPayments.filter(p => p?.method === PaymentMethod.Bono);
           const updatedBono = updatedPayments.filter(p => p?.method === PaymentMethod.Bono);
           const persistedBonoSum = persistedBono.reduce((s, p) => s + Number(p.amount || 0), 0);
@@ -2257,8 +2312,6 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
           const isOrigReserved = persisted.status === 'active' || persisted.status === 'completed';
           const isNewReserved = updatedLayaway.status === 'active' || updatedLayaway.status === 'completed';
-          const persistedItems = (Array.isArray(persisted.items) ? persisted.items : Object.values(persisted.items || {})) as CartItem[];
-          const updatedItems = (Array.isArray(updatedLayaway.items) ? updatedLayaway.items : Object.values(updatedLayaway.items || {})) as CartItem[];
 
           const netDeltas = new Map<string, number>();
           const itemNames = new Map<string, string>();
@@ -2331,7 +2384,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
               transaction.set(logRef, log);
           }
 
-          transaction.set(layawayRef, cleanObject({ ...updatedLayaway, companyId: persisted.companyId || operationalCompanyId }));
+          transaction.set(layawayRef, cleanObject({ ...updatedLayaway, storeId: persisted.storeId, companyId: persisted.companyId || operationalCompanyId }));
       });
   };
 
@@ -2403,12 +2456,13 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   const handleUpdateSale = async (updatedSale: Sale, originalSale: Sale) => {
       if (!currentUser) return;
       const saleRef = doc(db, 'sales', updatedSale.id);
+      const updatedItemsPreview = (Array.isArray(updatedSale.items) ? updatedSale.items : Object.values(updatedSale.items || {})) as CartItem[];
       const shouldSyncVouchers = updatedSale.createdAt !== originalSale.createdAt &&
-          updatedSale.items.some(item => item && item.id && item.id.startsWith('voucher-'));
+          updatedItemsPreview.some(item => item && item.id && item.id.startsWith('voucher-'));
       let candidateVoucherIds: string[] = [];
       if (shouldSyncVouchers) {
           const voucherCodes = new Set(
-              updatedSale.items
+              updatedItemsPreview
                   .filter(item => item?.id?.startsWith('voucher-'))
                   .map(item => item.id.replace('voucher-', ''))
           );
@@ -2417,15 +2471,30 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
                   .filter(v => v.saleId === updatedSale.id || voucherCodes.has(v.code))
                   .map(v => v.id)
           );
+          const matchedCodes = new Set(
+              giftVouchers
+                  .filter(v => matched.has(v.id) && v.code)
+                  .map(v => v.code)
+          );
           if (originalSale.storeId) {
-              const snap = await getDocs(query(collection(db, 'giftVouchers'), where('storeId', '==', originalSale.storeId)));
+              const snap = await getDocs(query(collection(db, 'giftVouchers'), where('storeId', '==', originalSale.storeId), where('saleId', '==', updatedSale.id)));
               snap.docs.forEach(d => {
                   const data = d.data();
-                  if ((!data.companyId || data.companyId === operationalCompanyId) &&
-                      (data.saleId === updatedSale.id || voucherCodes.has(data.code))) {
+                  if (!data.companyId || data.companyId === operationalCompanyId) {
                       matched.add(d.id);
+                      if (data.code) matchedCodes.add(data.code);
                   }
               });
+              for (const code of voucherCodes) {
+                  if (matchedCodes.has(code)) continue;
+                  const codeSnap = await getDocs(query(collection(db, 'giftVouchers'), where('storeId', '==', originalSale.storeId), where('code', '==', code)));
+                  codeSnap.docs.forEach(d => {
+                      const data = d.data();
+                      if ((!data.companyId || data.companyId === operationalCompanyId) && (!data.saleId || data.saleId === updatedSale.id)) {
+                          matched.add(d.id);
+                      }
+                  });
+              }
           }
           candidateVoucherIds = Array.from(matched);
       }
@@ -2438,6 +2507,46 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
           const persistedItems = (Array.isArray(persistedSale.items) ? persistedSale.items : Object.values(persistedSale.items || {})) as CartItem[];
           const updatedItems = (Array.isArray(updatedSale.items) ? updatedSale.items : Object.values(updatedSale.items || {})) as CartItem[];
+          const persistedPayments = (Array.isArray(persistedSale.payments) ? persistedSale.payments : Object.values(persistedSale.payments || {})) as Payment[];
+          const updatedPayments = (Array.isArray(updatedSale.payments) ? updatedSale.payments : Object.values(updatedSale.payments || {})) as Payment[];
+
+          const qtyKey = (list: CartItem[]) => {
+              const map = new Map<string, number>();
+              list.forEach(item => { if (item?.id) map.set(item.id, (map.get(item.id) || 0) + Number(item.quantity || 0)); });
+              return JSON.stringify([...map.entries()].sort((a, b) => a[0].localeCompare(b[0])));
+          };
+          const payKey = (list: Payment[]) => JSON.stringify([
+              list.length,
+              Math.round(list.reduce((s, p) => s + Number(p?.amount || 0), 0) * 100),
+              list.map(p => String(p?.method || ''))
+          ]);
+          if (originalSale && originalSale.id === updatedSale.id) {
+              const origItems = (Array.isArray(originalSale.items) ? originalSale.items : Object.values(originalSale.items || {})) as CartItem[];
+              const origPayments = (Array.isArray(originalSale.payments) ? originalSale.payments : Object.values(originalSale.payments || {})) as Payment[];
+              if (qtyKey(persistedItems) !== qtyKey(origItems) || payKey(persistedPayments) !== payKey(origPayments)) {
+                  throw new Error('Esta venta fue modificada por otra operación mientras la editabas. Cierra y vuelve a abrirla para ver los datos actualizados.');
+              }
+          }
+
+          for (const item of updatedItems) {
+              if (item?.id && !item.id.startsWith('voucher-')) {
+                  const qty = Number(item.quantity);
+                  if (!Number.isSafeInteger(qty) || qty <= 0) {
+                      throw new Error(`La cantidad de "${item.name || item.id}" debe ser un número entero mayor a cero.`);
+                  }
+              }
+          }
+
+          const bonoMethod = PaymentMethod?.Bono || 'Bono de Regalo';
+          const bonoSig = (list: Payment[]) => JSON.stringify(
+              list
+                  .filter(p => p?.method === bonoMethod)
+                  .map(p => [String(p?.voucherId || ''), Math.round(Number(p?.amount || 0) * 100)])
+                  .sort((a, b) => String(a[0]).localeCompare(String(b[0])) || Number(a[1]) - Number(b[1]))
+          );
+          if (bonoSig(persistedPayments) !== bonoSig(updatedPayments)) {
+              throw new Error('No se pueden agregar, modificar ni eliminar pagos con Bono de Regalo desde la edición de venta. Anula la venta y regístrala nuevamente para preservar el saldo del bono.');
+          }
 
           const originalQuantities = new Map<string, number>();
           const updatedQuantities = new Map<string, number>();
@@ -2514,38 +2623,60 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
               }
           }
 
-          transaction.set(saleRef, cleanObject({ ...updatedSale, companyId: persistedSale.companyId || operationalCompanyId }));
+          transaction.set(saleRef, cleanObject({ ...updatedSale, storeId: persistedSale.storeId, companyId: persistedSale.companyId || operationalCompanyId }));
       });
   };
 
   const handleDeleteSale = async (saleId: string) => {
       if (!currentUser) return;
       const knownSale = (allSales.length > 0 ? allSales : sales).find(s => s.id === saleId);
-      const saleStoreId = knownSale?.storeId || currentStoreId;
       const canDeleteFinancial = isDeveloper || userPermissions.includes(View.FINANCIAL_RECONCILIATION) || userPermissions.includes(View.ACCOUNTING);
 
       try {
-          // Pre-query vouchers associated with this sale so Dashboard delete works even when giftVouchers listener isn't mounted
-          const emittedVoucherIds = new Set<string>(
-              giftVouchers.filter(v => v.saleId === saleId).map(v => v.id)
+          const saleRef = doc(db, 'sales', saleId);
+          let salePreview: Sale | undefined = knownSale;
+          if (!salePreview) {
+              const preSnap = await getDoc(saleRef);
+              if (!preSnap.exists()) return;
+              salePreview = { ...preSnap.data(), id: saleId } as Sale;
+              assertTenantData('sales', salePreview, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
+          }
+          const targetStoreId = salePreview.storeId || currentStoreId;
+          const previewItems = (Array.isArray(salePreview.items) ? salePreview.items : Object.values(salePreview.items || {})) as CartItem[];
+          const knownVoucherCodes = new Set(
+              previewItems
+                  .filter(item => item?.id?.startsWith('voucher-'))
+                  .map(item => item.id.replace('voucher-', ''))
           );
-          if (saleStoreId) {
-              const voucherQuerySnap = await getDocs(query(collection(db, 'giftVouchers'), where('storeId', '==', saleStoreId)));
-              const knownVoucherCodes = new Set(
-                  (knownSale?.items || [])
-                      .filter(item => item?.id?.startsWith('voucher-'))
-                      .map(item => item.id.replace('voucher-', ''))
-              );
+          const emittedVoucherIds = new Set<string>(
+              giftVouchers
+                  .filter(v => v.saleId === saleId || (!v.saleId && knownVoucherCodes.has(v.code)))
+                  .map(v => v.id)
+          );
+          const matchedVoucherCodes = new Set<string>(
+              giftVouchers.filter(v => emittedVoucherIds.has(v.id) && v.code).map(v => v.code)
+          );
+          if (targetStoreId && (knownVoucherCodes.size > 0 || emittedVoucherIds.size > 0)) {
+              const voucherQuerySnap = await getDocs(query(collection(db, 'giftVouchers'), where('storeId', '==', targetStoreId), where('saleId', '==', saleId)));
               voucherQuerySnap.docs.forEach(d => {
                   const data = d.data();
-                  if ((!data.companyId || data.companyId === operationalCompanyId) &&
-                      (data.saleId === saleId || (!data.saleId && knownVoucherCodes.has(data.code)))) {
+                  if (!data.companyId || data.companyId === operationalCompanyId) {
                       emittedVoucherIds.add(d.id);
+                      if (data.code) matchedVoucherCodes.add(data.code);
                   }
               });
+              for (const code of knownVoucherCodes) {
+                  if (matchedVoucherCodes.has(code)) continue;
+                  const codeSnap = await getDocs(query(collection(db, 'giftVouchers'), where('storeId', '==', targetStoreId), where('code', '==', code)));
+                  codeSnap.docs.forEach(d => {
+                      const data = d.data();
+                      if ((!data.companyId || data.companyId === operationalCompanyId) && (!data.saleId || data.saleId === saleId)) {
+                          emittedVoucherIds.add(d.id);
+                      }
+                  });
+              }
           }
 
-          const saleRef = doc(db, 'sales', saleId);
           await runTransaction(db, async transaction => {
               const saleSnap = await transaction.get(saleRef);
               if (!saleSnap.exists()) return;
@@ -2664,11 +2795,12 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
                   if (!snap.exists()) continue;
                   const vData = snap.data();
                   if (vData.companyId && vData.companyId !== operationalCompanyId) continue;
+                  if (vData.storeId !== persistedSale.storeId) continue;
                   const maxVal = Number.isFinite(Number(vData.initialValue)) && Number(vData.initialValue) > 0 ? Number(vData.initialValue) : Infinity;
                   const newVal = Math.min(maxVal, Math.round((Number(vData.currentValue || 0) + amount) * 100) / 100);
                   transaction.update(ref, {
                       currentValue: newVal,
-                      status: 'active'
+                      status: vData.status === 'cancelled' ? 'cancelled' : 'active'
                   });
               }
 
@@ -2705,7 +2837,11 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   const handleSaveStockTake = async (stockTakeData: Omit<StockTake, 'id' | 'createdAt' | 'storeId'>, applyNow: boolean) => {
     assertStoreVerificationOpen();
       if (!currentStoreId || !currentUser) return;
+      const effectiveApplyNow = applyNow && (isAdmin || isDeveloper);
       const countEntries = Object.entries(stockTakeData.productCounts || {});
+      if (countEntries.length > 400) {
+        throw new Error('Este conteo incluye más de 400 referencias. Guarda o aplica el conteo por categorías.');
+      }
       for (const [, count] of countEntries) {
         if (!Number.isSafeInteger(count) || count < 0) {
           throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
@@ -2714,14 +2850,18 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       const snapshot = stockTakeData.systemSnapshot;
       const newRef = doc(collection(db, 'stockTakes'));
       const now = new Date().toISOString();
-      const stockTake: StockTake = cleanObject({ ...stockTakeData, id: newRef.id, createdAt: now, storeId: currentStoreId, companyId: operationalCompanyId, isApplied: applyNow });
+      const stockTake: StockTake = cleanObject({ ...stockTakeData, id: newRef.id, createdAt: now, storeId: currentStoreId, companyId: operationalCompanyId, isApplied: effectiveApplyNow });
 
       await runTransaction(db, async transaction => {
         const productSnaps: { pid: string; count: number; ref: any; snap: any }[] = [];
-        if (applyNow && countEntries.length > 0) {
-          for (const [pid, count] of countEntries) {
-            const productRef = doc(db, 'inventory', pid);
-            productSnaps.push({ pid, count, ref: productRef, snap: await transaction.get(productRef) });
+        if (effectiveApplyNow && countEntries.length > 0) {
+          for (let offset = 0; offset < countEntries.length; offset += 20) {
+            const chunk = countEntries.slice(offset, offset + 20);
+            const snaps = await Promise.all(chunk.map(async ([pid, count]) => {
+              const productRef = doc(db, 'inventory', pid);
+              return { pid, count, ref: productRef, snap: await transaction.get(productRef) };
+            }));
+            productSnaps.push(...snaps);
           }
         }
 
@@ -2734,8 +2874,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
             throw new Error('El conteo contiene un producto de otra sede.');
           }
           const currentStock = Number(product.stock || 0);
-          const hasSnapshot = snapshot && Object.prototype.hasOwnProperty.call(snapshot, pid);
-          const delta = hasSnapshot ? count - Number(snapshot[pid]) : count - currentStock;
+          const snapVal = snapshot && Object.prototype.hasOwnProperty.call(snapshot, pid) ? Number(snapshot[pid]) : NaN;
+          const hasSnapshot = Number.isFinite(snapVal);
+          const delta = hasSnapshot ? count - snapVal : count - currentStock;
           const nextStock = hasSnapshot ? currentStock + delta : count;
           if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
             throw new Error(`El stock de "${product.name}" cambió durante el conteo y quedaría en ${nextStock}. Recuenta esta referencia antes de aplicar.`);
@@ -2779,7 +2920,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         }
       });
 
-      if (applyNow) alert("Verificación guardada y stock actualizado correctamente.");
+      if (effectiveApplyNow) alert("Verificación guardada y stock actualizado correctamente.");
       else alert("Verificación guardada. Pendiente por aplicar por un administrador.");
   };
 
@@ -2802,15 +2943,22 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         if (persisted.isApplied) throw new Error('Este conteo físico ya fue aplicado.');
 
         const countEntries = Object.entries(persisted.productCounts || {});
+        if (countEntries.length > 400) {
+          throw new Error('Este conteo incluye más de 400 referencias. Aplícalo por categorías para garantizar la transacción.');
+        }
         for (const [, count] of countEntries) {
           if (!Number.isSafeInteger(count) || count < 0) {
             throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
           }
         }
         const productSnaps: { pid: string; count: number; ref: any; snap: any }[] = [];
-        for (const [pid, count] of countEntries) {
-          const productRef = doc(db, 'inventory', pid);
-          productSnaps.push({ pid, count, ref: productRef, snap: await transaction.get(productRef) });
+        for (let offset = 0; offset < countEntries.length; offset += 20) {
+          const chunk = countEntries.slice(offset, offset + 20);
+          const snaps = await Promise.all(chunk.map(async ([pid, count]) => {
+            const productRef = doc(db, 'inventory', pid);
+            return { pid, count, ref: productRef, snap: await transaction.get(productRef) };
+          }));
+          productSnaps.push(...snaps);
         }
 
         const snapshot = persisted.systemSnapshot;
@@ -2821,8 +2969,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
           assertTenantData('inventory', product, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
           if (product.storeId !== persisted.storeId) continue;
           const currentStock = Number(product.stock || 0);
-          const hasSnapshot = snapshot && Object.prototype.hasOwnProperty.call(snapshot, pid);
-          const delta = hasSnapshot ? count - Number(snapshot[pid]) : count - currentStock;
+          const snapVal = snapshot && Object.prototype.hasOwnProperty.call(snapshot, pid) ? Number(snapshot[pid]) : NaN;
+          const hasSnapshot = Number.isFinite(snapVal);
+          const delta = hasSnapshot ? count - snapVal : count - currentStock;
           const nextStock = hasSnapshot ? currentStock + delta : count;
           if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
             throw new Error(`El stock de "${product.name}" cambió desde el conteo y quedaría en ${nextStock}. Recuenta esta referencia antes de aplicar.`);
@@ -2890,6 +3039,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
     assertStoreVerificationOpen();
     if (!currentStoreId || !currentUser || !isAdmin) return;
     const countEntries = Object.entries(counts);
+    if (countEntries.length > 400) {
+      throw new Error('Este conteo incluye más de 400 referencias. Divide la categoría antes de aplicar.');
+    }
     for (const [, count] of countEntries) {
       if (!Number.isSafeInteger(count) || count < 0) {
         throw new Error('Las cantidades del conteo físico deben ser números enteros mayores o iguales a cero.');
@@ -2900,9 +3052,13 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
       const draftSnap = await transaction.get(draftRef);
       const effectiveSnapshot = systemSnapshot || (draftSnap.exists() ? draftSnap.data().systemSnapshot : undefined);
       const productSnaps: { pid: string; count: number; ref: any; snap: any }[] = [];
-      for (const [pid, count] of countEntries) {
-        const productRef = doc(db, 'inventory', pid);
-        productSnaps.push({ pid, count, ref: productRef, snap: await transaction.get(productRef) });
+      for (let offset = 0; offset < countEntries.length; offset += 20) {
+        const chunk = countEntries.slice(offset, offset + 20);
+        const snaps = await Promise.all(chunk.map(async ([pid, count]) => {
+          const productRef = doc(db, 'inventory', pid);
+          return { pid, count, ref: productRef, snap: await transaction.get(productRef) };
+        }));
+        productSnaps.push(...snaps);
       }
 
       const adjustments: { ref: any; product: Product; nextStock: number; delta: number }[] = [];
@@ -2913,8 +3069,9 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
           throw new Error('El conteo contiene un producto de otra sede o categoría.');
         }
         const currentStock = Number(product.stock || 0);
-        const hasSnapshot = effectiveSnapshot && Object.prototype.hasOwnProperty.call(effectiveSnapshot, pid);
-        const delta = hasSnapshot ? count - Number(effectiveSnapshot[pid]) : count - currentStock;
+        const snapVal = effectiveSnapshot && Object.prototype.hasOwnProperty.call(effectiveSnapshot, pid) ? Number(effectiveSnapshot[pid]) : NaN;
+        const hasSnapshot = Number.isFinite(snapVal);
+        const delta = hasSnapshot ? count - snapVal : count - currentStock;
         const nextStock = hasSnapshot ? currentStock + delta : count;
         if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
           throw new Error(`El stock de "${product.name}" cambió durante el conteo y quedaría en ${nextStock}. Recuenta esta referencia antes de aplicar.`);
@@ -2961,6 +3118,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
 
   const handleDeleteVoucher = async (voucherId: string) => {
     try {
+      const canDeleteFinancial = isDeveloper || userPermissions.includes(View.FINANCIAL_RECONCILIATION) || userPermissions.includes(View.ACCOUNTING);
       const knownVoucher = giftVouchers.find(v => v.id === voucherId);
       let fallbackSaleId = knownVoucher?.saleId;
       if (!fallbackSaleId && knownVoucher?.code) {
@@ -2981,21 +3139,59 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         }
 
         const saleIdToCheck = voucher.saleId || fallbackSaleId;
+        let saleRef: any = null;
+        let saleToDelete: Sale | null = null;
+        let financialSnaps: { ref: any; snap: any; recordId: string }[] = [];
         if (saleIdToCheck) {
-          const saleRef = doc(db, 'sales', saleIdToCheck);
+          saleRef = doc(db, 'sales', saleIdToCheck);
           const saleSnap = await transaction.get(saleRef);
           if (saleSnap.exists()) {
             const sale = { ...saleSnap.data(), id: saleIdToCheck } as Sale;
             assertTenantData('sales', sale, { companyId: operationalCompanyId, storeIds: visibleStoreIds });
             const items = (Array.isArray(sale.items) ? sale.items : Object.values(sale.items || {})) as CartItem[];
-            const isSingleMatchingVoucher = items.length === 1 &&
-              items[0]?.id === `voucher-${voucher.code}` &&
-              Number(items[0]?.quantity || 1) === 1;
+            const isSingleVoucherLine = items.length === 1 && items[0]?.id === `voucher-${voucher.code}`;
+            const isSingleMatchingVoucher = isSingleVoucherLine && Number(items[0]?.quantity || 1) === 1;
             if (!isSingleMatchingVoucher) {
-              throw new Error(`Este bono pertenece a la factura #${sale.invoiceNumber} que contiene otros artículos. Anula o edita la factura desde el Dashboard para no afectar el inventario.`);
+              throw new Error(
+                isSingleVoucherLine
+                  ? `Este bono pertenece a la factura #${sale.invoiceNumber} que incluye varios bonos o artículos. Anula la factura desde el Dashboard para no afectar el inventario ni otros bonos.`
+                  : `Este bono pertenece a la factura #${sale.invoiceNumber} que contiene otros artículos. Anula o edita la factura desde el Dashboard para no afectar el inventario.`
+              );
             }
-            transaction.delete(saleRef);
+            saleToDelete = sale;
+            if (canDeleteFinancial) {
+              const paymentsArray = (Array.isArray(sale.payments) ? sale.payments : Object.values(sale.payments || {})) as Payment[];
+              const readCount = Math.max(1, paymentsArray.length);
+              for (let idx = 0; idx < readCount; idx++) {
+                const recordId = `trans_auto_${saleIdToCheck}_${idx}`;
+                const fRef = doc(db, 'financialRecords', recordId);
+                financialSnaps.push({ ref: fRef, snap: await transaction.get(fRef), recordId });
+              }
+            }
           }
+        }
+
+        if (saleToDelete && saleRef) {
+          const now = new Date().toISOString();
+          for (const { ref, snap, recordId } of financialSnaps) {
+            if (!snap.exists()) continue;
+            const fData = snap.data();
+            if (fData.storeId !== saleToDelete.storeId || (fData.companyId && fData.companyId !== operationalCompanyId) || fData.relatedRecordId) continue;
+            transaction.delete(ref);
+            const historyRef = doc(collection(db, 'financialRecordsHistory'));
+            transaction.set(historyRef, {
+              id: historyRef.id,
+              recordId,
+              action: 'delete',
+              timestamp: now,
+              changedBy: currentUser?.name || 'Sistema',
+              previousState: fData,
+              companyId: operationalCompanyId,
+              storeId: saleToDelete.storeId,
+              accountType: fData.accountType
+            });
+          }
+          transaction.delete(saleRef);
         }
 
         transaction.delete(voucherRef);
@@ -3884,14 +4080,31 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
   
   const handleSavePayroll = async (payrollData: any) => {
       if (!canLoadStore || !currentStoreId || !currentUser || payrollData.storeId !== currentStoreId || payrollData.companyId !== operationalCompanyId) throw new Error('El cálculo no corresponde a la empresa y sede activas.');
+      if (!isAdmin && !isDeveloper && !userPermissions.includes(View.PAYROLL)) throw new Error('No tienes permiso para registrar nómina.');
       const totalToPay = Number(payrollData.totalToPay);
       if (!Number.isFinite(totalToPay) || totalToPay < 0) {
         throw new Error('El total a pagar no puede ser negativo. Revisa las deducciones.');
       }
-      const slug = (value: string) => String(value || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').slice(0, 40) || 'na';
-      const sellerKey = payrollData.sellerId || payrollData.sellerName;
+      const slug = (value: string) => String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 16) || 'na';
+      const shortHash = (input: string) => {
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < input.length; i++) {
+          hash ^= input.charCodeAt(i);
+          hash = Math.imul(hash, 0x01000193) >>> 0;
+        }
+        return hash.toString(16).padStart(8, '0');
+      };
+      const sellerKey = String(payrollData.sellerId || payrollData.sellerName || '').trim().toLowerCase();
+      const rawKey = `${operationalCompanyId}|${currentStoreId}|${sellerKey}|${payrollData.startDate}|${payrollData.endDate}|${payrollData.paymentType}`;
       const deterministicId = (payrollData.startDate && payrollData.endDate && payrollData.paymentType)
-        ? `payroll_${slug(operationalCompanyId)}_${slug(currentStoreId)}_${slug(sellerKey)}_${slug(payrollData.startDate)}_${slug(payrollData.endDate)}_${slug(payrollData.paymentType)}`
+        ? `payroll_${slug(operationalCompanyId)}_${slug(currentStoreId)}_${slug(sellerKey)}_${slug(payrollData.startDate)}_${slug(payrollData.endDate)}_${slug(payrollData.paymentType)}_${shortHash(rawKey)}`.slice(0, 128)
         : null;
       const payrollRef = deterministicId ? doc(db, 'payrollHistory', deterministicId) : doc(collection(db, 'payrollHistory'));
       const paidAt = payrollData.paidAt || new Date().toISOString();
@@ -3899,7 +4112,7 @@ const App: React.FC<{ initialSession?: VerifiedSession }> = ({ initialSession })
         if (deterministicId) {
           const existingSnap = await transaction.get(payrollRef);
           if (existingSnap.exists()) {
-            throw new Error('Ya existe un pago registrado para esta persona, tipo y período. Si necesitas corregirlo, elimina primero el pago anterior del historial.');
+            throw new Error('Ya existe un pago registrado para esta persona, tipo y período. Si necesitas corregirlo, un administrador debe eliminar primero el pago anterior del historial.');
           }
         }
         transaction.set(payrollRef, cleanObject({ ...payrollData, totalToPay, id: payrollRef.id, paidAt, paidBy: currentUser.name, storeId: currentStoreId, companyId: operationalCompanyId }));

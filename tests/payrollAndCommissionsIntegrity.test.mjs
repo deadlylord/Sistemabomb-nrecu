@@ -22,7 +22,7 @@ const tenantIdentityBundle = await build({
   format: 'esm',
   platform: 'node',
 });
-const { isTenantAdministrator, resolveTenantRole } = await import(
+const { isTenantAdministrator, isUserTenantAdministrator, resolveTenantRole } = await import(
   'data:text/javascript;base64,' + Buffer.from(tenantIdentityBundle.outputFiles[0].text).toString('base64')
 );
 
@@ -38,7 +38,7 @@ const commPath = join(tempDir, 'ChristmasCommissionsView.mjs');
 await writeFile(commPath, commBundle.outputFiles[0].text);
 const { default: ChristmasCommissionsView } = await import(pathToFileURL(commPath).href);
 
-test('handleSavePayroll rejects negative totals, enforces deterministic idempotency and never auto-writes financialRecords', async () => {
+test('handleSavePayroll rejects negative totals, checks permissions, avoids accent collisions, stays <= 128 chars, and never auto-writes financialRecords', async () => {
   const section = appSource.slice(
     appSource.indexOf('  const handleSavePayroll ='),
     appSource.indexOf('  const handleDeletePayroll =')
@@ -46,9 +46,10 @@ test('handleSavePayroll rejects negative totals, enforces deterministic idempote
   const { code } = await transform(section, { loader: 'ts' });
   const records = new Map();
   let autoId = 0;
-  const savePayroll = new Function('scope', `with(scope){${code};return handleSavePayroll;}`)({
-    canLoadStore: true, currentStoreId: 's1', operationalCompanyId: 'c1',
-    currentUser: { name: 'Admin' }, db: {}, cleanObject: v => v,
+  const makeSavePayroll = overrides => new Function('scope', `with(scope){${code};return handleSavePayroll;}`)({
+    canLoadStore: true, currentStoreId: 's1', operationalCompanyId: 'company_with_very_long_identifier_value',
+    currentUser: { name: 'Admin' }, isAdmin: true, isDeveloper: false, userPermissions: [], View: { PAYROLL: 'payroll' },
+    db: {}, cleanObject: v => v,
     collection: (_, name) => ({ name }),
     doc: (...args) => args.length === 1 ? { path: `${args[0].name}/gen-${++autoId}`, id: `gen-${autoId}` } : { path: `${args[1]}/${args[2]}`, id: args[2] },
     runTransaction: async (_, callback) => {
@@ -59,25 +60,36 @@ test('handleSavePayroll rejects negative totals, enforces deterministic idempote
       });
       for (const [k, v] of ops) records.set(k, v);
     },
+    ...overrides,
   });
 
+  const savePayroll = makeSavePayroll({});
   const base = {
-    companyId: 'c1', storeId: 's1', sellerId: 'u1', sellerName: 'Ana',
+    companyId: 'company_with_very_long_identifier_value', storeId: 's1', sellerId: 'u1', sellerName: 'Ana',
     startDate: '2026-12-01', endDate: '2026-12-15', paymentType: 'nomina', totalToPay: 500000,
   };
+  await assert.rejects(makeSavePayroll({ isAdmin: false, userPermissions: [] })(base), /No tienes permiso/);
   await assert.rejects(savePayroll({ ...base, totalToPay: -100 }), /negativo/);
   await savePayroll(base);
   assert.equal([...records.keys()].filter(k => k.startsWith('payrollHistory/')).length, 1);
   assert.equal([...records.keys()].filter(k => k.startsWith('financialRecords/')).length, 0);
 
-  // Duplicate same person/period/type must fail
-  await assert.rejects(savePayroll(base), /Ya existe un pago registrado/);
+  // Duplicate same person/period/type must fail with admin delete guidance
+  await assert.rejects(savePayroll(base), /administrador debe eliminar primero/);
+
+  // Manual recipients differing only by accented character must not collide and ID must stay <= 128 chars
+  await savePayroll({ ...base, sellerId: undefined, sellerName: 'José', paymentType: 'admin' });
+  await savePayroll({ ...base, sellerId: undefined, sellerName: 'Josá', paymentType: 'admin' });
+  const ids = [...records.keys()].filter(k => k.startsWith('payrollHistory/')).map(k => k.split('/')[1]);
+  assert.equal(ids.length, 3);
+  assert.ok(ids.every(id => id.length <= 128), `Expected all deterministic IDs <= 128 chars, got ${ids.map(i => i.length)}`);
+
   // Different period is allowed
   await savePayroll({ ...base, startDate: '2026-12-16', endDate: '2026-12-31' });
-  assert.equal([...records.keys()].filter(k => k.startsWith('payrollHistory/')).length, 2);
+  assert.equal([...records.keys()].filter(k => k.startsWith('payrollHistory/')).length, 4);
 });
 
-test('ChristmasCommissionsView scopes by company/store, includes completed layaways and excludes renamed admin roles', async () => {
+test('ChristmasCommissionsView scopes by company/store, excludes legacy default_company rows without currentStore, and includes completed layaways', async () => {
   const stores = [{ id: 's1', name: 'Sede 1', companyId: 'c1' }, { id: 's2', name: 'Sede 2', companyId: 'c1' }];
   const roles = [
     { id: 'rAdmin', name: 'Administrador Staging', userType: 'admin', companyId: 'c1', permissions: ['payroll'] },
@@ -125,6 +137,28 @@ test('ChristmasCommissionsView scopes by company/store, includes completed layaw
   } finally {
     await act(async () => renderer.unmount());
   }
+
+  // Without currentStore, companyId 'company-b' must exclude legacy records missing companyId (default_company)
+  let r2;
+  await act(async () => {
+    r2 = create(React.createElement(ChristmasCommissionsView, {
+      companyId: 'company-b',
+      sellers: [
+        { id: 'leg', name: 'LegacySeller', storeId: 'old', roleId: 'rs' },
+        { id: 'cb', name: 'CompanyBSeller', storeId: 'sb', companyId: 'company-b', roleId: 'rs' },
+      ],
+      sales: [], layaways: [], loginHistory: [],
+      roles: [{ id: 'rs', name: 'Vendedor', userType: 'seller', companyId: 'company-b', permissions: [] }],
+      inventory: [], stores: [],
+    }));
+  });
+  try {
+    const opts = r2.root.findAllByType('select')[0].findAllByType('option').map(o => o.children.join(''));
+    assert.ok(opts.includes('CompanyBSeller'));
+    assert.equal(opts.includes('LegacySeller'), false);
+  } finally {
+    await act(async () => r2.unmount());
+  }
 });
 
 test('SmartAccountantView requires r.amount < 0 for payroll and merchandise purchase expenses', () => {
@@ -132,17 +166,24 @@ test('SmartAccountantView requires r.amount < 0 for payroll and merchandise purc
   assert.match(accountantSource, /const monthlyPurchases[\s\S]{0,350}r\.amount\s*<\s*0\s*&&\s*isPurchase/);
 });
 
-test('DashboardView, InventoryView, PosView and SettingsView all use unified isTenantAdministrator helper', async () => {
-  for (const file of ['DashboardView.tsx', 'InventoryView.tsx', 'PosView.tsx', 'SettingsView.tsx']) {
+test('All views use unified isUserTenantAdministrator helper enforcing disabled, developer, and company isolation', async () => {
+  for (const file of ['DashboardView.tsx', 'InventoryView.tsx', 'PosView.tsx', 'SettingsView.tsx', 'ChristmasCommissionsView.tsx']) {
     const content = await readFile(`components/${file}`, 'utf8');
-    assert.match(content, /isTenantAdministrator\(resolveTenantRole|isTenantAdministrator\(ownRole\)/, `${file} must use isTenantAdministrator`);
+    assert.match(content, /isUserTenantAdministrator\(/, `${file} must use isUserTenantAdministrator`);
     assert.equal(content.includes("name === 'Administrator'"), false, `${file} must not hardcode English Administrator name`);
   }
   const stores = [{ id: 's1', name: 'S1', companyId: 'c1' }];
   const roles = [
     { id: 'r1', name: 'Administrador Staging', userType: 'admin', companyId: 'c1', permissions: [] },
     { id: 'r2', name: 'Administrator', userType: 'seller', companyId: 'c1', permissions: [] },
+    { id: 'rDev', name: 'Administrator', userType: 'developer', companyId: 'c1', permissions: ['ceo_center'] },
+    { id: 'rOther', name: 'Administrador', userType: 'admin', companyId: 'c2', permissions: [] },
   ];
   assert.equal(isTenantAdministrator(resolveTenantRole({ id: 'u1', roleId: 'r1', storeId: 's1', companyId: 'c1' }, roles, stores)), true);
   assert.equal(isTenantAdministrator(resolveTenantRole({ id: 'u2', roleId: 'r2', storeId: 's1', companyId: 'c1' }, roles, stores)), false);
+  assert.equal(isTenantAdministrator(roles[2]), false);
+  assert.equal(isUserTenantAdministrator({ id: 'u1', roleId: 'r1', storeId: 's1', companyId: 'c1', isDisabled: true }, roles, [], 'c1'), false);
+  assert.equal(isUserTenantAdministrator({ id: 'uDev', roleId: 'rDev', storeId: 's1', companyId: 'c1' }, roles, [], 'c1'), false);
+  assert.equal(isUserTenantAdministrator({ id: 'uCross', roleId: 'rOther', storeId: 's1', companyId: 'c1' }, roles, [], 'c1'), false);
+  assert.equal(isUserTenantAdministrator({ id: 'uOk', roleId: 'r1', storeId: 's1', companyId: 'c1' }, roles, [], 'c1'), true);
 });

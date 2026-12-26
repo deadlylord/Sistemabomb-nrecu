@@ -64,12 +64,35 @@ export function createTenantWriter(db: Firestore, scope: TenantScope) {
         if (['sellers', 'customers'].includes(name) && data.storeId) references.push(doc(db, 'stores', data.storeId));
         if (data.roleId) references.push(doc(db, 'roles', data.roleId));
         if (data.productId && !data.productId.startsWith('voucher-')) references.push(doc(db, 'inventory', data.productId));
+        const previousItemQty = new Map<string, number>();
+        const nextItemQty = new Map<string, number>();
+        if (snapshot.exists() && ['sales', 'layaways'].includes(name)) {
+          for (const item of Object.values(snapshot.data().items || {}) as any[]) {
+            const id = item?.productId || item?.id;
+            if (id && !id.startsWith('voucher-')) {
+              previousItemQty.set(id, (previousItemQty.get(id) || 0) + Number(item?.quantity || 0));
+            }
+          }
+          for (const item of Object.values(data.items || {}) as any[]) {
+            const id = item?.productId || item?.id;
+            if (id && !id.startsWith('voucher-')) {
+              nextItemQty.set(id, (nextItemQty.get(id) || 0) + Number(item?.quantity || 0));
+            }
+          }
+        }
+        const historicalItemRefs: DocumentReference[] = [];
         for (const item of [...Object.values(data.items || {}), ...(name === 'incidents' ? [...(data.returnedItems || []), ...(data.takenItems || [])] : [])] as any[]) {
           const id = item?.productId || item?.id;
-          if (id && !id.startsWith('voucher-')) references.push(doc(db, 'inventory', id));
+          if (!id || id.startsWith('voucher-')) continue;
+          const isUnchangedOrReducedHistorical = snapshot.exists()
+            && ['sales', 'layaways'].includes(name)
+            && previousItemQty.has(id)
+            && (nextItemQty.get(id) || 0) <= (previousItemQty.get(id) || 0);
+          if (isUnchangedOrReducedHistorical) historicalItemRefs.push(doc(db, 'inventory', id));
+          else references.push(doc(db, 'inventory', id));
         }
         for (const key of ['counts', 'productCounts', 'systemSnapshot', 'scannedCounts']) {
-          const values = name === 'tagScanningSessions' && op.kind === 'update' ? op.data?.[key] : data[key];
+          const values = (name === 'tagScanningSessions' || name === 'stockTakes') && op.kind === 'update' ? op.data?.[key] : data[key];
           for (const id of Object.keys(values || {})) references.push(doc(db, 'inventory', id));
         }
         if (name === 'tagScanningSessions') {
@@ -83,7 +106,7 @@ export function createTenantWriter(db: Firestore, scope: TenantScope) {
         }
         // Historical links may outlive their source document. Existing targets,
         // however, must always belong to this company, including staged mirrors.
-        const historicalReferences: DocumentReference[] = [];
+        const historicalReferences: DocumentReference[] = [...historicalItemRefs];
         if (data.originalSaleId) historicalReferences.push(doc(db, 'sales', data.originalSaleId));
         if (data.saleId) historicalReferences.push(doc(db, 'sales', data.saleId));
         if (data.layawayId) historicalReferences.push(doc(db, 'layaways', data.layawayId));

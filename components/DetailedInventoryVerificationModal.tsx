@@ -13,9 +13,10 @@ interface DetailedInventoryVerificationModalProps {
   category: Category;
   products: Product[];
   initialCounts: Record<string, string>;
-  onApplyCounts: (counts: Record<string, string>) => void;
+  initialSnapshot?: Record<string, number>;
+  onApplyCounts: (counts: Record<string, string>, systemSnapshot?: Record<string, number>) => void;
   isAdmin: boolean;
-  onSaveDraft: (counts: Record<string, number>) => Promise<void>;
+  onSaveDraft: (counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   onApplyAdjustments: (counts: Record<string, number>, systemSnapshot?: Record<string, number>) => Promise<void>;
   storeId: string;
   companyId?: string;
@@ -29,6 +30,7 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
   category,
   products,
   initialCounts,
+  initialSnapshot,
   onApplyCounts,
   isAdmin,
   onSaveDraft,
@@ -50,7 +52,7 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
 
   // Audit State
   const [auditModeEntry, setAuditModeEntry] = useState<any | null>(null);
-  const initialSnapshotRef = useRef<Record<string, number>>({});
+  const snapshotMapRef = useRef<Record<string, number>>({});
 
   // FIX: Added missing handleSort function to allow column sorting in the physical count table
   const handleSort = (key: SortKey) => {
@@ -63,6 +65,7 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
   // Every response belongs to one dialog selection; cleanup rejects stale reads.
   useEffect(() => {
     let active = true;
+    const hasInitialCounts = Object.keys(initialCounts).length > 0;
     setLocalCounts(initialCounts);
     setDraftInfo(null);
     setHistoryList([]);
@@ -70,8 +73,12 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
     setShowHistory(false);
     if (!isOpen) return;
     const snap: Record<string, number> = {};
-    products.forEach(p => { snap[p.id] = p.stock; });
-    initialSnapshotRef.current = snap;
+    if (hasInitialCounts && initialSnapshot) {
+      Object.assign(snap, initialSnapshot);
+    } else {
+      products.forEach(p => { snap[p.id] = p.stock; });
+    }
+    snapshotMapRef.current = snap;
     setIsLoadingDraft(true);
     const owns = (data: any) => {
       try {
@@ -87,7 +94,12 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
         if (draftDoc.exists() && owns(draftDoc.data())) {
           const data = draftDoc.data() as PendingDetailedVerification;
           setDraftInfo(data);
-          setLocalCounts(current => Object.keys(current).length ? current : Object.fromEntries(Object.entries(data.counts).map(([id, count]) => [id, String(count)])));
+          if (!hasInitialCounts) {
+            setLocalCounts(Object.fromEntries(Object.entries(data.counts).map(([id, count]) => [id, String(count)])));
+            if (data.systemSnapshot) {
+              snapshotMapRef.current = { ...snapshotMapRef.current, ...data.systemSnapshot };
+            }
+          }
         }
         if (isAdmin) {
           const snapshot = await getDocs(query(collection(db, 'detailedVerificationHistory'), where('draftId', '==', draftId)));
@@ -158,8 +170,25 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
 
   if (!isOpen) return null;
 
+  const buildEffectiveSnapshot = (countedIds: string[]): Record<string, number> => {
+    const snap: Record<string, number> = {};
+    for (const pid of countedIds) {
+      if (Object.prototype.hasOwnProperty.call(snapshotMapRef.current, pid) && Number.isFinite(snapshotMapRef.current[pid])) {
+        snap[pid] = snapshotMapRef.current[pid];
+      } else {
+        const prod = products.find(p => p.id === pid);
+        if (prod) snap[pid] = prod.stock;
+      }
+    }
+    return snap;
+  };
+
   const handleCountChange = (productId: string, value: string) => {
-    if (auditModeEntry) return; 
+    if (auditModeEntry) return;
+    if (!Object.prototype.hasOwnProperty.call(snapshotMapRef.current, productId)) {
+      const prod = products.find(p => p.id === productId);
+      if (prod) snapshotMapRef.current[productId] = prod.stock;
+    }
     setLocalCounts(prev => ({ ...prev, [productId]: value }));
   };
 
@@ -173,6 +202,7 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
             delete next[productId];
             return next;
         } else {
+            snapshotMapRef.current[productId] = currentSystemStock;
             return { ...prev, [productId]: currentSystemStock.toString() };
         }
     });
@@ -181,6 +211,9 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
   const handleResetAllCounts = () => {
     if (auditModeEntry) return;
     if (window.confirm("¿Seguro que deseas borrar todos los ingresos físicos de esta categoría?")) {
+        const fresh: Record<string, number> = {};
+        products.forEach(p => { fresh[p.id] = p.stock; });
+        snapshotMapRef.current = fresh;
         setLocalCounts({});
     }
   };
@@ -201,9 +234,9 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
         }
         counts[pid] = n;
       }
-      
-      await onSaveDraft(counts);
-      onApplyCounts(localCounts);
+      const systemSnapshot = buildEffectiveSnapshot(Object.keys(counts));
+      await onSaveDraft(counts, systemSnapshot);
+      onApplyCounts(localCounts, systemSnapshot);
       onClose();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -247,17 +280,9 @@ const DetailedInventoryVerificationModal: React.FC<DetailedInventoryVerification
         }
         counts[pid] = n;
       }
-      const systemSnapshot: Record<string, number> = draftInfo?.systemSnapshot
-        ? { ...draftInfo.systemSnapshot }
-        : { ...initialSnapshotRef.current };
-      Object.keys(counts).forEach(pid => {
-        if (!Object.prototype.hasOwnProperty.call(systemSnapshot, pid)) {
-          const prod = products.find(p => p.id === pid);
-          if (prod) systemSnapshot[pid] = prod.stock;
-        }
-      });
+      const systemSnapshot = buildEffectiveSnapshot(Object.keys(counts));
       await onApplyAdjustments(counts, systemSnapshot);
-      onApplyCounts(localCounts);
+      onApplyCounts(localCounts, systemSnapshot);
       onClose();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

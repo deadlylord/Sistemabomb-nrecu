@@ -108,7 +108,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
   const incidents = useMemo(() => selectAnalyticsRows<Incident>('incidents', rawIncidents, scope), [rawIncidents, scope]);
   const storeKey = JSON.stringify(stores.map(store => store.id).sort());
   const writer = useMemo(() => createTenantWriter(db, { companyId, storeIds: new Set<string>(JSON.parse(storeKey)) }), [companyId, storeKey]);
-  const { setDoc, updateDoc, deleteDoc } = writer;
+  const { setDoc, updateDoc, deleteDoc, runTransaction } = writer;
   const doc = ((...args: any[]) => { const ref = (nativeDoc as any)(...args); if (args.length === 1) writer.registerNew(ref); return ref; }) as typeof nativeDoc;
   const writeBatch = (_?: any) => writer.writeBatch();
   const filteredStores = useMemo(() => stores.filter(s => !(s.name || '').toLowerCase().includes('training')), [stores]);
@@ -321,7 +321,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
               b.total += netImpact;
               b.history.push({ ...r, netImpact } as any);
               if (r.accountType === 'cash') b.cash += netImpact;
-              else if (r.accountType === 'qr' || r.accountType === 'addi') b.qr += netImpact;
+              else if (r.accountType === 'qr' || r.accountType === 'addi' || r.accountType === 'sistecredito') b.qr += netImpact;
           }
       });
       if (ledger.indexed) {
@@ -428,7 +428,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
       const running = (r as any).runningBalance || 0;
       const timeStr = r.date.includes('T') ? r.date.split('T')[1]?.slice(0, 5) : '--:--';
       const dateStr = getLocalDateString(r.date);
-      const methodLabel = r.accountType === 'cash' ? 'Efectivo' : (r.accountType === 'qr' ? 'QR' : (r.accountType === 'addi' ? 'Addi' : 'Banco'));
+      const methodLabel = r.accountType === 'cash' ? 'Efectivo' : (r.accountType === 'qr' ? 'QR' : (r.accountType === 'addi' ? 'Addi' : (r.accountType === 'sistecredito' ? 'Sistecrédito' : 'Banco')));
       const tipoMovimiento = impact > 0 ? 'A favor / Cobro (+)' : (impact < 0 ? 'En contra / Deuda (-)' : 'Neutral');
 
       const row = [
@@ -519,7 +519,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         const running = (r as any).runningBalance || 0;
         const timeStr = r.date.includes('T') ? r.date.split('T')[1]?.slice(0, 5) : '--:--';
         const dateStr = getLocalDateString(r.date);
-        const methodLabel = r.accountType === 'cash' ? 'Efectivo' : (r.accountType === 'qr' ? 'QR' : (r.accountType === 'addi' ? 'Addi' : 'Banco'));
+        const methodLabel = r.accountType === 'cash' ? 'Efectivo' : (r.accountType === 'qr' ? 'QR' : (r.accountType === 'addi' ? 'Addi' : (r.accountType === 'sistecredito' ? 'Sistecrédito' : 'Banco')));
         const tipoMovimiento = impact > 0 ? 'A favor / Cobro (+)' : (impact < 0 ? 'En contra / Deuda (-)' : 'Neutral');
 
         const row = [
@@ -642,6 +642,17 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
     const monthPrefix = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
     const unapprovedStatuses = new Set(['Pendiente de Aprobación', 'Cambio Solicitado', 'Traslado Solicitado']);
     const bankMethods = new Set<string>([PaymentMethod.QR, PaymentMethod.Nequi, PaymentMethod.Daviplata, PaymentMethod.Tarjeta]);
+    const roundMoney = (val: number) => Math.round(val * 100) / 100;
+    const getBogotaTime = (raw: string): string => {
+        if (!raw) return '--:--';
+        if (/[zZ]|[+-]\d{2}:\d{2}$/.test(raw)) {
+            const parsed = new Date(raw);
+            if (!Number.isNaN(parsed.getTime())) {
+                return new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', hour12: false }).format(parsed);
+            }
+        }
+        return raw.split('T')[1]?.slice(0, 5) || '--:--';
+    };
 
     const getExisting = (dateStr: string): DailySystemTotal => {
         return totalsMap.get(dateStr) || { 
@@ -661,12 +672,14 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         const commission = activeStore?.paymentCommissions?.[p.method] || 0;
         if (commission > 0) {
             const originalAmount = amount;
-            amount = amount * (1 - commission);
+            amount = roundMoney(amount * (1 - commission));
             description = `${type} [${p.method.toUpperCase()}] ${customer} (Venta: ${dateStr}) - Valor: ${formatCOP(originalAmount)} | Neto: ${formatCOP(amount)}`;
+        } else {
+            amount = roundMoney(amount);
         }
 
         const existing = getExisting(dateStr);
-        const time = p.date.split('T')[1]?.slice(0, 5) || '--:--';
+        const time = getBogotaTime(p.date);
         
         const detail: TransactionDetail = {
             id: `${refId}_${index}`,
@@ -677,16 +690,16 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         };
 
         if (p.method === PaymentMethod.Efectivo) {
-            existing.cash += amount;
+            existing.cash = roundMoney(existing.cash + amount);
             existing.transactions.cash.push(detail);
         } else if (bankMethods.has(String(p.method))) {
-            existing.qr += amount;
+            existing.qr = roundMoney(existing.qr + amount);
             existing.transactions.qr.push(detail);
         } else if (p.method === PaymentMethod.Addi) {
-            existing.addi += amount;
+            existing.addi = roundMoney(existing.addi + amount);
             existing.transactions.addi.push(detail);
         } else if (p.method === PaymentMethod.Sistecredito) {
-            existing.sistecredito += amount;
+            existing.sistecredito = roundMoney(existing.sistecredito + amount);
             existing.transactions.sistecredito.push(detail);
         }
         totalsMap.set(dateStr, existing);
@@ -711,11 +724,11 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         const dateStr = getLocalDateString(incident.createdAt);
         if (!dateStr || !dateStr.startsWith(monthPrefix)) return;
         const existing = getExisting(dateStr);
-        const amount = Number(incident.adjustmentAmount);
+        const amount = roundMoney(Number(incident.adjustmentAmount));
         const isExpense = incident.adjustmentType === 'expense';
         const finalAmount = isExpense ? -amount : amount;
         const method = incident.paymentMethod || PaymentMethod.Efectivo;
-        const time = incident.createdAt.split('T')[1]?.slice(0, 5) || '--:--';
+        const time = getBogotaTime(incident.createdAt);
         
         const detail: TransactionDetail = {
             id: incident.id,
@@ -726,16 +739,16 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
         };
 
         if (method === PaymentMethod.Efectivo) {
-            existing.cash += finalAmount;
+            existing.cash = roundMoney(existing.cash + finalAmount);
             existing.transactions.cash.push(detail);
         } else if (bankMethods.has(String(method))) {
-            existing.qr += finalAmount;
+            existing.qr = roundMoney(existing.qr + finalAmount);
             existing.transactions.qr.push(detail);
         } else if (method === PaymentMethod.Addi) {
-            existing.addi += finalAmount;
+            existing.addi = roundMoney(existing.addi + finalAmount);
             existing.transactions.addi.push(detail);
         } else if (method === PaymentMethod.Sistecredito) {
-            existing.sistecredito += finalAmount;
+            existing.sistecredito = roundMoney(existing.sistecredito + finalAmount);
             existing.transactions.sistecredito.push(detail);
         }
         existing.details.push(`Ajuste ${incident.type}: ${isExpense ? '-' : '+'}${formatCOP(amount)}`);
@@ -760,54 +773,60 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
   }, [dailySystemTotals, records, activeStoreId]);
 
   const syncAllMismatches = async () => {
+    if (saveInFlightRef.current) return;
     if (!window.confirm('¿Deseas actualizar todos los cierres que tienen diferencias con el sistema para este mes?')) return;
-    
-    const batch = writeBatch(db);
-    let count = 0;
+    saveInFlightRef.current = true;
+    setIsSavingReconciliation(true);
+    try {
+      const batch = writeBatch(db);
+      let count = 0;
 
-    dailySystemTotals.forEach(item => {
-        const checkAndUpdate = (type: AccountType, amount: number, idPrefix?: string) => {
-            const recordId = `daily_auto_${activeStoreId}_${idPrefix || type}_${item.date}`;
-            const existing = records.find(r => r.id === recordId);
-            if (existing && Math.abs(existing.amount - amount) > 0.1) {
-                const updatedFields = { 
-                    amount: amount,
-                    description: `Cierre Diario ${idPrefix === 'addi' ? 'Addi' : (idPrefix === 'sistecredito' ? 'Sistecredito' : getAccountName(type))} (${item.date}) [SINCRONIZADO]`
-                };
-                batch.update(doc(db, 'financialRecords', recordId), updatedFields);
+      dailySystemTotals.forEach(item => {
+          const checkAndUpdate = (type: AccountType, amount: number, idPrefix?: string) => {
+              const recordId = `daily_auto_${activeStoreId}_${idPrefix || type}_${item.date}`;
+              const existing = records.find(r => r.id === recordId);
+              if (existing && Math.abs(existing.amount - amount) > 0.1) {
+                  const updatedFields = { 
+                      amount: amount,
+                      description: `Cierre Diario ${idPrefix === 'addi' ? 'Addi' : (idPrefix === 'sistecredito' ? 'Sistecredito' : getAccountName(type))} (${item.date}) [SINCRONIZADO]`
+                  };
+                  batch.update(doc(db, 'financialRecords', recordId), updatedFields);
 
-                const historyRef = doc(collection(db, 'financialRecordsHistory'));
-                batch.set(historyRef, {
-                    id: historyRef.id,
-                    recordId: recordId,
-                    action: 'update',
-                    timestamp: new Date().toISOString(),
-                    changedBy: currentUser.name,
-                    previousState: existing,
-                    newState: { ...existing, ...updatedFields },
-                    storeId: activeStoreId,
-                    accountType: type
-                });
-                count++;
-            }
-        };
+                  const historyRef = doc(collection(db, 'financialRecordsHistory'));
+                  batch.set(historyRef, {
+                      id: historyRef.id,
+                      companyId,
+                      recordId: recordId,
+                      action: 'update',
+                      timestamp: new Date().toISOString(),
+                      changedBy: currentUser.name,
+                      previousState: existing,
+                      newState: { ...existing, ...updatedFields },
+                      storeId: activeStoreId,
+                      accountType: type
+                  });
+                  count++;
+              }
+          };
 
-        checkAndUpdate('cash', item.cash);
-        checkAndUpdate('qr', item.qr);
-        checkAndUpdate('qr', item.addi, 'addi');
-        checkAndUpdate('qr', item.sistecredito, 'sistecredito');
-    });
+          checkAndUpdate('cash', item.cash);
+          checkAndUpdate('qr', item.qr);
+          checkAndUpdate('qr', item.addi, 'addi');
+          checkAndUpdate('qr', item.sistecredito, 'sistecredito');
+      });
 
-    if (count > 0) {
-        try {
-            await batch.commit();
-            alert(`${count} registros actualizados correctamente.`);
-        } catch (error) {
-            console.error("Error syncing mismatches:", error);
-            alert("Error al sincronizar los registros.");
-        }
-    } else {
-        alert("No se encontraron diferencias para actualizar.");
+      if (count > 0) {
+          await batch.commit();
+          alert(`${count} registros actualizados correctamente.`);
+      } else {
+          alert("No se encontraron diferencias para actualizar.");
+      }
+    } catch (error) {
+      console.error("Error syncing mismatches:", error);
+      alert("Error al sincronizar los registros.");
+    } finally {
+      saveInFlightRef.current = false;
+      setIsSavingReconciliation(false);
     }
   };
 
@@ -879,9 +898,10 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
     setIsSavingReconciliation(true);
     try {
       if (existing) {
+          const amountDiffers = Math.abs(existing.amount - amount) > 0.1;
           // Si el monto o la cuenta cambiaron, permitimos actualizar el registro
-          if (existing.amount !== amount || (existing.accountType !== accountType && !idPrefix)) {
-              const diffMsg = existing.amount !== amount 
+          if (amountDiffers || (existing.accountType !== accountType && !idPrefix)) {
+              const diffMsg = amountDiffers
                   ? `El monto del sistema (${formatCOP(amount)}) es diferente al conciliado (${formatCOP(existing.amount)}).`
                   : `La cuenta del sistema (${accountType}) es diferente a la conciliada (${existing.accountType}).`;
 
@@ -938,27 +958,53 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
           amount: amount, 
           type: 'income_sales', 
           description: description, 
-          subCategory: transaction ? 'Venta Individual' : (idPrefix === 'addi' ? 'Cierre Addi' : 'Cierre Diario'), 
+          subCategory: transaction ? 'Venta Individual' : (idPrefix === 'addi' ? 'Cierre Addi' : (idPrefix === 'sistecredito' ? 'Cierre Sistecredito' : 'Cierre Diario')), 
           registeredBy: currentUser.name, 
           isConfirmed: true, 
           affectsCashBalance: true 
       };
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'financialRecords', recordId), newRecord);
-
+      const dailyItem = !transaction ? dailySystemTotals.find(d => d.date === dateStr) : undefined;
+      const individualRefs = !transaction ? (dailyItem?.transactions[bucket] || []).map(t => doc(db, 'financialRecords', `trans_auto_${t.id}`)) : [];
+      const dailyId = `daily_auto_${activeStoreId}_${idPrefix || accountType}_${dateStr}`;
+      const recordRef = doc(db, 'financialRecords', recordId);
       const historyRef = doc(collection(db, 'financialRecordsHistory'));
-      batch.set(historyRef, {
-          id: historyRef.id,
-          companyId,
-          recordId: recordId,
-          action: 'create',
-          timestamp: new Date().toISOString(),
-          changedBy: currentUser.name,
-          newState: newRecord,
-          storeId: activeStoreId,
-          accountType: accountType
+
+      await runTransaction(db, async tx => {
+          const recordSnap = await tx.get(recordRef);
+          if (recordSnap.exists()) {
+              throw new Error(transaction
+                  ? 'Esta transacción ya fue conciliada por otra sesión. Actualiza la vista.'
+                  : 'Este total diario ya fue conciliado por otra sesión. Actualiza la vista.');
+          }
+          if (!transaction) {
+              for (let offset = 0; offset < individualRefs.length; offset += 20) {
+                  const snaps = await Promise.all(individualRefs.slice(offset, offset + 20).map(ref => tx.get(ref)));
+                  if (snaps.some(snap => snap.exists())) {
+                      throw new Error('Ya existen transacciones individuales conciliadas para este día y medio de pago. Concilia las transacciones restantes individualmente o elimina las individuales para usar el cierre diario.');
+                  }
+              }
+          } else {
+              const dailySnap = await tx.get(doc(db, 'financialRecords', dailyId));
+              if (dailySnap.exists()) {
+                  throw new Error('Ya existe un cierre diario conciliado para este día y medio de pago. Elimina el cierre diario antes de conciliar transacciones individuales.');
+              }
+          }
+          tx.set(recordRef, newRecord);
+          tx.set(historyRef, {
+              id: historyRef.id,
+              companyId,
+              recordId: recordId,
+              action: 'create',
+              timestamp: new Date().toISOString(),
+              changedBy: currentUser.name,
+              newState: newRecord,
+              storeId: activeStoreId,
+              accountType: accountType
+          });
       });
-      await batch.commit();
+    } catch (error) {
+      console.error('Error confirming daily total:', error);
+      alert(error instanceof Error ? error.message : 'Error al registrar la conciliación.');
     } finally {
       saveInFlightRef.current = false;
       setIsSavingReconciliation(false);
@@ -2153,7 +2199,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                                 {item.history.map((record) => {
                                                     const impact = (record as any).netImpact || 0;
                                                     const running = (record as any).runningBalance || 0;
-                                                    const methodLabel = record.accountType === 'cash' ? 'EFEC' : (record.accountType === 'qr' ? 'QR' : (record.accountType === 'addi' ? 'ADDI' : 'BANCO'));
+                                                    const methodLabel = record.accountType === 'cash' ? 'EFEC' : (record.accountType === 'qr' ? 'QR' : (record.accountType === 'addi' ? 'ADDI' : (record.accountType === 'sistecredito' ? 'SISTECRÉDITO' : 'BANCO')));
                                                     const methodBadge = record.accountType === 'cash' 
                                                         ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/40 dark:text-green-300 dark:border-green-800' 
                                                         : (record.accountType === 'qr' 
@@ -2814,10 +2860,12 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                 let rangeTotal = 0;
                                 let rangeOriginalTotal = 0;
                                 let rangeCount = 0;
+                                const matchingRangeItems: DailySystemTotal[] = [];
                                 
                                 dailySystemTotals.forEach(item => {
                                     const itemDate = new Date(item.date);
                                     if (itemDate >= start && itemDate <= end) {
+                                        if (item.sistecredito !== 0 || item.transactions.sistecredito.length > 0) matchingRangeItems.push(item);
                                         rangeTotal += item.sistecredito;
                                         item.transactions.sistecredito.forEach(t => {
                                             // Extraer valor original de la descripción si es posible
@@ -2832,6 +2880,7 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                         });
                                     }
                                 });
+                                rangeTotal = Math.round(rangeTotal * 100) / 100;
 
                                 const rangeId = `range_siste_${activeStoreId}_${sisteRangeStart}_${sisteRangeEnd}`;
                                 const isRangeConfirmed = allRecords.some(r => r.id === rangeId);
@@ -2850,29 +2899,68 @@ const FinancialReconciliationView: React.FC<FinancialReconciliationViewProps> = 
                                         </div>
                                         <button 
                                             onClick={async () => {
-                                                if (rangeTotal === 0) return;
+                                                if (saveInFlightRef.current || rangeTotal === 0) return;
+                                                if (sisteRangeStart.slice(0, 7) !== sisteRangeEnd.slice(0, 7)) {
+                                                    const proceed = window.confirm('El rango seleccionado cruza más de un mes. Solo se incluirán las ventas del mes actualmente visible en pantalla. ¿Deseas continuar?');
+                                                    if (!proceed) return;
+                                                }
+                                                saveInFlightRef.current = true;
+                                                setIsSavingReconciliation(true);
                                                 const description = `Conciliación Sistecredito Rango: ${sisteRangeStart} al ${sisteRangeEnd} (${rangeCount} ventas)`;
                                                 const record: FinancialRecord = {
                                                     id: rangeId,
+                                                    companyId,
                                                     date: sisteRangeEnd,
                                                     storeId: activeStoreId,
                                                     accountType: 'qr', // Se concilia en QR por defecto
                                                     amount: rangeTotal,
                                                     type: 'income_sales',
                                                     description,
+                                                    subCategory: 'Cierre Sistecredito',
                                                     registeredBy: currentUser.name,
-                                                    isConfirmed: true
+                                                    isConfirmed: true,
+                                                    affectsCashBalance: true
                                                 };
                                                 try {
-                                                    await setDoc(doc(db, 'financialRecords', rangeId), record);
+                                                    const rangeRef = doc(db, 'financialRecords', rangeId);
+                                                    const collisionRefs = [
+                                                        ...matchingRangeItems.map(item => doc(db, 'financialRecords', `daily_auto_${activeStoreId}_sistecredito_${item.date}`)),
+                                                        ...matchingRangeItems.flatMap(item => item.transactions.sistecredito.map(t => doc(db, 'financialRecords', `trans_auto_${t.id}`)))
+                                                    ];
+                                                    const historyRef = doc(collection(db, 'financialRecordsHistory'));
+                                                    await runTransaction(db, async tx => {
+                                                        const rangeSnap = await tx.get(rangeRef);
+                                                        if (rangeSnap.exists()) throw new Error('Este rango de Sistecredito ya fue conciliado.');
+                                                        for (let offset = 0; offset < collisionRefs.length; offset += 20) {
+                                                            const snaps = await Promise.all(collisionRefs.slice(offset, offset + 20).map(ref => tx.get(ref)));
+                                                            if (snaps.some(snap => snap.exists())) {
+                                                                throw new Error('Ya existen cierres diarios o transacciones individuales de Sistecredito conciliadas dentro de este rango. Elimínalos antes de conciliar el rango completo.');
+                                                            }
+                                                        }
+                                                        tx.set(rangeRef, record);
+                                                        tx.set(historyRef, {
+                                                            id: historyRef.id,
+                                                            companyId,
+                                                            recordId: rangeId,
+                                                            action: 'create',
+                                                            timestamp: new Date().toISOString(),
+                                                            changedBy: currentUser.name,
+                                                            newState: record,
+                                                            storeId: activeStoreId,
+                                                            accountType: 'qr'
+                                                        });
+                                                    });
                                                     alert("Rango de Sistecredito conciliado correctamente en la cuenta QR.");
                                                 } catch (e) {
                                                     console.error(e);
-                                                    alert("Error al conciliar el rango.");
+                                                    alert(e instanceof Error ? e.message : "Error al conciliar el rango.");
+                                                } finally {
+                                                    saveInFlightRef.current = false;
+                                                    setIsSavingReconciliation(false);
                                                 }
                                             }}
-                                            disabled={isRangeConfirmed || rangeTotal === 0}
-                                            className={`w-full py-2 rounded-xl text-[9px] font-black uppercase transition-all ${isRangeConfirmed ? 'bg-green-500 text-white' : 'bg-orange-600 text-white shadow-lg hover:bg-orange-700'}`}
+                                            disabled={isRangeConfirmed || rangeTotal === 0 || isSavingReconciliation}
+                                            className={`w-full py-2 rounded-xl text-[9px] font-black uppercase transition-all ${isRangeConfirmed ? 'bg-green-500 text-white' : 'bg-orange-600 text-white shadow-lg hover:bg-orange-700 disabled:opacity-60'}`}
                                         >
                                             {isRangeConfirmed ? 'RANGO CONCILIADO OK' : 'CONCILIAR TODO EL RANGO'}
                                         </button>

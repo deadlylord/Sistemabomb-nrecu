@@ -13,9 +13,20 @@ export function resolveTenantRole(user: Seller | null | undefined, roles: Role[]
 }
 export const SHARED_RECORD_VIEWS = [View.INCIDENTS, View.LAYAWAY];
 export function isTenantAdministrator(role: Role | undefined): boolean {
-  if (!role || role.userType === 'seller') return false;
+  if (!role || role.userType === 'seller' || isPlatformRole(role)) return false;
   return role.userType === 'admin' || ['admin', 'administrator', 'administrador'].includes(role.name?.trim().toLowerCase()) ||
     role.permissions?.includes(View.ROLE_MANAGER) || role.permissions?.includes(View.CEO_CENTER) || false;
+}
+export function isUserTenantAdministrator(user: Seller | null | undefined, roles: Role[], stores: Store[], companyId?: string): boolean {
+  if (!user || user.isDisabled) return false;
+  const resolved = resolveTenantRole(user, roles, stores);
+  if (resolved) return isTenantAdministrator(resolved);
+  if (stores.length === 0) {
+    const targetCompanyId = companyId || user.companyId || DEFAULT_COMPANY_ID;
+    const fallback = roles.find(role => role.id === user.roleId && (role.companyId || DEFAULT_COMPANY_ID) === targetCompanyId && !isPlatformRole(role));
+    return isTenantAdministrator(fallback);
+  }
+  return false;
 }
 export function tenantOperationPermissions(user: Seller | null | undefined, roles: Role[], stores: Store[], allowedViews?: readonly (View | string)[]): View[] {
   const role = resolveTenantRole(user, roles, stores);

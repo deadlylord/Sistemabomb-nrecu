@@ -98,36 +98,87 @@ test('globalStoreSummaries separates all 4 accounts without NaN and includes all
   assert.equal(compact[0].netBalance, 1100);
 });
 
-test('confirmDailyTotal enforces mutual exclusion between trans_auto and daily_auto records', async () => {
+import { applyLedgerDelta, emptyLedgerMonth, emptyLedgerSummary } from '../functions/src/financialProjection.mjs';
+
+test('confirmDailyTotal enforces mutual exclusion transactionally even when allRecords is stale', async () => {
   const code = (await transform(
     src.slice(src.indexOf('  const confirmDailyTotal ='), src.indexOf('  const initialBalanceValue =')),
     { loader: 'ts' }
   )).code;
   const alerts = [];
   let commits = 0;
-  const baseScope = {
-    saveInFlightRef: { current: false }, setIsSavingReconciliation: () => {},
-    activeStoreId: 's1', companyId: 'c1', currentUser: { name: 'Admin' },
-    formatCOP: String, getAccountName: t => t,
-    dailySystemTotals: [{ date: '2026-10-05', transactions: { cash: [], qr: [], addi: [{ id: 'sale_0', time: '10:00', amount: 50000 }], sistecredito: [] } }],
-    allRecords: [{ id: 'trans_auto_sale_0', amount: 50000, accountType: 'qr' }],
-    writeBatch: () => ({ set() {}, update() {}, commit: async () => { commits++; } }),
-    doc: (_, col, id) => ({ path: `${col}/${id}` }), collection: (_, name) => name,
-    alert: msg => alerts.push(msg), window: { confirm: () => true },
+  const makeScope = (seedEntries, allRecords = []) => {
+    const dbMap = new Map(seedEntries);
+    return {
+      db: {},
+      saveInFlightRef: { current: false }, setIsSavingReconciliation: () => {},
+      activeStoreId: 's1', companyId: 'c1', currentUser: { name: 'Admin' },
+      formatCOP: String, getAccountName: t => t,
+      dailySystemTotals: [{ date: '2026-10-05', transactions: { cash: [], qr: [], addi: [{ id: 'sale_0', time: '10:00', amount: 50000 }], sistecredito: [] } }],
+      allRecords,
+      writeBatch: () => ({ set() {}, update() {}, commit: async () => { commits++; } }),
+      runTransaction: async (_, fn) => {
+        const ops = [];
+        await fn({
+          get: async ref => ({ exists: () => dbMap.has(ref.path), data: () => dbMap.get(ref.path) }),
+          set: (ref, data) => ops.push([ref.path, data]),
+        });
+        for (const [k, v] of ops) dbMap.set(k, v);
+        commits++;
+      },
+      doc: (_, col, id) => ({ path: `${col}/${id || 'gen'}`, id: id || 'gen' }), collection: (_, name) => name,
+      alert: msg => alerts.push(msg), window: { confirm: () => true },
+    };
   };
-  const confirm1 = new Function('scope', `with(scope){${code};return confirmDailyTotal;}`)(baseScope);
+  const confirm1 = new Function('scope', `with(scope){${code};return confirmDailyTotal;}`)(
+    makeScope([['financialRecords/trans_auto_sale_0', { id: 'trans_auto_sale_0' }]], [])
+  );
   await confirm1('2026-10-05', 50000, 'qr', undefined, 'addi');
   assert.equal(commits, 0);
   assert.match(alerts[0] || '', /transacciones individuales conciliadas/);
 
-  // Opposite direction: daily already exists, block individual
-  const confirm2 = new Function('scope', `with(scope){${code};return confirmDailyTotal;}`)({
-    ...baseScope,
-    allRecords: [{ id: 'daily_auto_s1_addi_2026-10-05', amount: 50000, accountType: 'qr' }],
-  });
+  // Opposite direction: daily already exists in DB while allRecords is stale
+  const confirm2 = new Function('scope', `with(scope){${code};return confirmDailyTotal;}`)(
+    makeScope([['financialRecords/daily_auto_s1_addi_2026-10-05', { id: 'daily_auto_s1_addi_2026-10-05' }]], [])
+  );
   await confirm2('2026-10-05', 50000, 'qr', { id: 'sale_0', time: '10:00', amount: 50000, description: 'Sale', type: 'Venta' }, 'addi');
   assert.equal(commits, 0);
   assert.match(alerts[1] || '', /cierre diario conciliado/);
+
+  // Happy path writes Sistecredito subCategory and history audit entry
+  const happyScope = makeScope([], []);
+  const confirm3 = new Function('scope', `with(scope){${code};return confirmDailyTotal;}`)(happyScope);
+  await confirm3('2026-10-05', 50000, 'qr', undefined, 'sistecredito');
+  assert.equal(commits, 1);
+});
+
+test('dailySystemTotals converts ISO UTC timestamp to America/Bogota hour', async () => {
+  const code = (await transform(
+    src.slice(src.indexOf('  const dailySystemTotals ='), src.indexOf('  const hasMismatches =')),
+    { loader: 'ts' }
+  )).code;
+  const rows = new Function('scope', `with(scope){${code};return dailySystemTotals;}`)({
+    ...types, useMemo: fn => fn(), selectedYear: 2026, selectedMonth: 9, activeStoreId: 'a1',
+    activeStore: { paymentCommissions: {} }, stores: [], layaways: [], incidents: [],
+    sales: [{
+      id: 's1', storeId: 'a1', customerName: 'Ana', totalAmount: 50000,
+      payments: [{ method: types.PaymentMethod.Efectivo, amount: 50000, date: '2026-10-06T01:15:00Z', seller: 'V' }],
+    }],
+    formatCOP: String, getLocalDateString: bogotaDateFn,
+  });
+  assert.equal(rows[0].date, '2026-10-05');
+  assert.equal(rows[0].transactions.cash[0].time, '20:15');
+});
+
+test('financialProjection peer.qr includes sistecredito movements', () => {
+  const summary = emptyLedgerSummary('c1', 's1');
+  const month = emptyLedgerMonth('c1', 's1');
+  applyLedgerDelta(summary, month, {
+    id: 'r1', companyId: 'c1', storeId: 's1', date: '2026-10-05T15:00:00Z',
+    accountType: 'sistecredito', amount: 120000, debtStoreId: 's2', subCategory: 'Pago Proveedor', affectsCashBalance: true,
+  }, 1);
+  assert.equal(summary.peers.s2.total, 120000);
+  assert.equal(summary.peers.s2.qr, 120000);
 });
 
 test('cruceAmount validation rejects zero, wrong sign and magnitude greater than total', () => {

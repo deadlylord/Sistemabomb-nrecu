@@ -79,6 +79,10 @@ function createMemoryDb(seed) {
     collection: (_, name) => ({ name }),
     where: (field, op, value) => ({ field, op, value }),
     query: (col, ...filters) => ({ col, filters }),
+    getDoc: async ref => {
+      const row = records.get(ref.path);
+      return { id: ref.id, exists: () => !!row, data: () => structuredClone(row) };
+    },
     getDocs: async q => {
       const docs = [];
       for (const [path, data] of records.entries()) {
@@ -237,7 +241,40 @@ test('handleProcessSale validates consolidated vouchers, payment totals and emit
   assert.ok(emitted.every(v => v.companyId === 'a' && v.currentValue === 50000));
 });
 
-test('handleDeleteSale deletes emitted vouchers without mounted listener, cleans trans_auto records, and refuses if voucher was redeemed', async () => {
+test('handleUpdateSale rejects stale concurrent edits and Bono payment mutations', async () => {
+  const section = appSource.slice(
+    appSource.indexOf('  const handleUpdateSale ='),
+    appSource.indexOf('  const handleDeleteSale =')
+  );
+  const { code } = await transform(section, { loader: 'ts' });
+  const baseSale = {
+    id: 's1', invoiceNumber: 7, companyId: 'a', storeId: 'a1', createdAt: '2026-10-01T10:00:00Z',
+    items: [{ id: 'p1', name: 'Blusa', quantity: 1, price: 50000 }],
+    payments: [{ method: shared.PaymentMethod.Bono, voucherId: 'gv1', amount: 50000 }],
+  };
+  const f = createMemoryDb([
+    ['sales/s1', baseSale],
+    ['inventory/p1', { id: 'p1', companyId: 'a', storeId: 'a1', stock: 3 }],
+  ]);
+  const updateSale = new Function('scope', `with(scope){${code};return handleUpdateSale;}`)({
+    ...shared, ...f.helpers, operationalCompanyId: 'a', visibleStoreIds: new Set(['a1']),
+    currentUser: { name: 'Admin' }, giftVouchers: [],
+  });
+
+  // Attempting to convert Bono payment to Efectivo must fail
+  await assert.rejects(
+    updateSale({ ...baseSale, payments: [{ method: shared.PaymentMethod.Efectivo, amount: 50000 }] }, baseSale),
+    /Bono de Regalo/
+  );
+
+  // Concurrent change on persisted sale must fail
+  await assert.rejects(
+    updateSale(baseSale, { ...baseSale, items: [{ id: 'p1', name: 'Blusa', quantity: 2, price: 50000 }] }),
+    /fue modificada por otra operación/
+  );
+});
+
+test('handleDeleteSale deletes emitted vouchers, skips voucher query for regular sales, preserves cancelled status, and refuses redeemed vouchers', async () => {
   const section = appSource.slice(
     appSource.indexOf('  const handleDeleteSale ='),
     appSource.indexOf('  const handleReprintSale =')
@@ -277,9 +314,28 @@ test('handleDeleteSale deletes emitted vouchers without mounted listener, cleans
   assert.match(alerts2[0] || '', /ya fue redimido/);
   assert.equal(f2.records.has('sales/s2'), true);
   assert.equal(f2.records.has('giftVouchers/gv2'), true);
+
+  // Case 3: regular sale without vouchers performs 0 giftVouchers queries and preserves cancelled status on redeemed voucher
+  const f3 = createMemoryDb([
+    ['sales/s3', { id: 's3', invoiceNumber: 14, companyId: 'a', storeId: 'a1', items: [{ id: 'p1', name: 'Camisa', quantity: 1, price: 50000 }], payments: [{ method: shared.PaymentMethod.Bono, voucherId: 'gv3', amount: 50000 }] }],
+    ['inventory/p1', { id: 'p1', companyId: 'a', storeId: 'a1', stock: 2 }],
+    ['giftVouchers/gv3', { id: 'gv3', code: 'CANC', companyId: 'a', storeId: 'a1', initialValue: 50000, currentValue: 0, status: 'cancelled' }],
+  ]);
+  let voucherQueries = 0;
+  const del3 = new Function('scope', `with(scope){${code};return handleDeleteSale;}`)({
+    ...shared, ...f3.helpers,
+    getDocs: async q => { voucherQueries++; return f3.helpers.getDocs(q); },
+    currentUser: { name: 'Admin' }, currentStoreId: 'a1', operationalCompanyId: 'a',
+    visibleStoreIds: new Set(['a1']), isDeveloper: false, userPermissions: [],
+    allSales: [], sales: [], giftVouchers: [], console: { error() {} }, alert: msg => { throw new Error(msg); },
+  });
+  await del3('s3');
+  assert.equal(voucherQueries, 0);
+  assert.equal(f3.records.get('giftVouchers/gv3').currentValue, 50000);
+  assert.equal(f3.records.get('giftVouchers/gv3').status, 'cancelled');
 });
 
-test('handleDeleteVoucher refuses to delete a mixed invoice containing physical garments', async () => {
+test('handleDeleteVoucher refuses mixed invoices and cleans trans_auto_* on exclusive single-voucher sale', async () => {
   const section = appSource.slice(
     appSource.indexOf('  const handleDeleteVoucher ='),
     appSource.indexOf('  const handleCreateGiftVoucher =')
@@ -292,10 +348,73 @@ test('handleDeleteVoucher refuses to delete a mixed invoice containing physical 
   const alerts = [];
   const delVoucher = new Function('scope', `with(scope){${code};return handleDeleteVoucher;}`)({
     ...shared, ...f.helpers, operationalCompanyId: 'a', visibleStoreIds: new Set(['a1']),
+    isDeveloper: false, userPermissions: [shared.View.FINANCIAL_RECONCILIATION], currentUser: { name: 'Admin' },
     giftVouchers: [], allSales: [], sales: [], console: { error() {} }, alert: msg => alerts.push(msg),
   });
   await delVoucher('gv1');
   assert.match(alerts[0] || '', /otros artículos/);
   assert.equal(f.records.has('sales/s1'), true);
   assert.equal(f.records.has('giftVouchers/gv1'), true);
+
+  // Exclusive single-voucher sale cleans trans_auto_s2_0 + records audit entry
+  const f2 = createMemoryDb([
+    ['giftVouchers/gv2', { id: 'gv2', code: 'SOLO', companyId: 'a', storeId: 'a1', saleId: 's2', initialValue: 50000, currentValue: 50000, status: 'active' }],
+    ['sales/s2', { id: 's2', invoiceNumber: 100, companyId: 'a', storeId: 'a1', items: [{ id: 'voucher-SOLO', quantity: 1 }], payments: [{ method: 'Efectivo', amount: 50000 }] }],
+    ['financialRecords/trans_auto_s2_0', { id: 'trans_auto_s2_0', companyId: 'a', storeId: 'a1', accountType: 'cash', amount: 50000 }],
+  ]);
+  const delVoucher2 = new Function('scope', `with(scope){${code};return handleDeleteVoucher;}`)({
+    ...shared, ...f2.helpers, operationalCompanyId: 'a', visibleStoreIds: new Set(['a1']),
+    isDeveloper: false, userPermissions: [shared.View.FINANCIAL_RECONCILIATION], currentUser: { name: 'Admin' },
+    giftVouchers: [], allSales: [], sales: [], console: { error() {} }, alert: msg => { throw new Error(msg); },
+  });
+  await delVoucher2('gv2');
+  assert.equal(f2.records.has('sales/s2'), false);
+  assert.equal(f2.records.has('giftVouchers/gv2'), false);
+  assert.equal(f2.records.has('financialRecords/trans_auto_s2_0'), false);
+  assert.ok([...f2.records.keys()].some(k => k.startsWith('financialRecordsHistory/')));
+});
+
+test('createTenantWriter allows updating a sale with an already-deleted historical product when qty does not increase', async () => {
+  const f = createMemoryDb([
+    ['sales/s1', { id: 's1', companyId: 'a', storeId: 'a1', items: [{ id: 'deleted-prod', name: 'Old', quantity: 2, price: 10000 }], payments: [] }],
+  ]);
+  const writerBundle = await build({
+    stdin: { contents: `export { createTenantWriter } from './services/tenantWrites';`, loader: 'ts', resolveDir: process.cwd() },
+    bundle: true, write: false, format: 'esm', platform: 'node',
+    plugins: [{
+      name: 'mock-firestore',
+      setup(b) {
+        b.onResolve({ filter: /measuredFirestore$/ }, () => ({ path: 'mock-fs', namespace: 'mock' }));
+        b.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
+          contents: `
+            export const getDoc = async ref => globalThis.__salesFsMock.getDoc(ref);
+            export const getDocs = async q => globalThis.__salesFsMock.getDocs(q);
+            export const collection = (...a) => globalThis.__salesFsMock.collection(...a);
+            export const query = (...a) => globalThis.__salesFsMock.query(...a);
+            export const where = (...a) => globalThis.__salesFsMock.where(...a);
+            export const doc = (...a) => globalThis.__salesFsMock.doc(...a);
+            export const setDoc = async () => {};
+            export const updateDoc = async () => {};
+            export const deleteDoc = async () => {};
+            export const writeBatch = () => ({ set(){}, update(){}, delete(){}, commit: async () => {} });
+            export const runTransaction = (...a) => globalThis.__salesFsMock.runTransaction(...a);
+          `,
+          loader: 'js',
+        }));
+      },
+    }],
+  });
+  globalThis.__salesFsMock = f.helpers;
+  try {
+    const { createTenantWriter } = await import('data:text/javascript;base64,' + Buffer.from(writerBundle.outputFiles[0].text).toString('base64'));
+    const writer = createTenantWriter(f.helpers.db, { companyId: 'a', storeIds: new Set(['a1']) });
+    await writer.runTransaction(f.helpers.db, async tx => {
+      tx.set(f.helpers.doc(f.helpers.db, 'sales', 's1'), {
+        id: 's1', companyId: 'a', storeId: 'a1', items: [{ id: 'deleted-prod', name: 'Old', quantity: 2, price: 10000 }], customerName: 'Updated',
+      });
+    });
+    assert.equal(f.records.get('sales/s1').customerName, 'Updated');
+  } finally {
+    delete globalThis.__salesFsMock;
+  }
 });

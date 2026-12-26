@@ -1,5 +1,5 @@
 import { useViewFilter } from '../services/viewFilters';
-import { isTenantAdministrator, resolveTenantRole } from '../services/tenantIdentity';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { DEFAULT_COMPANY_ID, Product, CartItem, PaymentMethod, HeldCart, Category, Seller, StockTake, Sale, DailyNote, CeoDailyNote, Layaway, View, Store, Incident, IncidentType, IncidentStatus, Role, Customer, Payment, Purchase, GiftVoucher } from '../types';
 import ProductGrid from './ProductGrid';
@@ -259,8 +259,8 @@ const PosView: React.FC<PosViewProps> = (props) => {
   }, [onClearVerifications]);
 
   const isAdmin = useMemo(
-    () => isTenantAdministrator(resolveTenantRole(props.currentUser, props.roles, props.stores) || (props.stores.length === 0 ? props.roles.find(r => r.id === props.currentUser.roleId) : undefined)),
-    [props.currentUser, props.roles, props.stores]
+    () => isUserTenantAdministrator(props.currentUser, props.roles, props.stores, props.currentStore?.companyId),
+    [props.currentUser, props.roles, props.stores, props.currentStore?.companyId]
   );
   
   const handleClearTransaction = () => {

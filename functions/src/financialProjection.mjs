@@ -30,7 +30,7 @@ export function applyLedgerDelta(summary, month, record, sign) {
     const impact = interStoreImpact(record) * sign;
     peer.total = money(peer.total + impact); peer.count += sign;
     if (account === 'cash') peer.cash = money(peer.cash + impact);
-    if (account === 'qr' || account === 'addi') peer.qr = money(peer.qr + impact);
+    if (account === 'qr' || account === 'addi' || account === 'sistecredito') peer.qr = money(peer.qr + impact);
     if (peer.count === 0) delete summary.peers[key];
   }
   if (record.subCategory !== 'Cruce Sedes' && record.amount !== 0) {

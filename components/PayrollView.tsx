@@ -20,7 +20,10 @@ interface PayrollViewProps {
 }
 
 interface PayrollResult {
+  sellerId?: string;
   sellerName: string;
+  startDate?: string;
+  endDate?: string;
   period: string;
   paymentType: 'nomina' | 'admin' | 'utilidad';
   baseSalary: number;
@@ -352,7 +355,10 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
         const totalToPay = adjustedBase + totals.totalCommissionAmount;
 
         setResult({
+            sellerId: isManualName ? undefined : (selectedSeller || undefined),
             sellerName: currentName,
+            startDate,
+            endDate,
             paymentType: 'nomina',
             period: `${new Date(startDate + 'T12:00:00').toLocaleDateString()} - ${new Date(endDate + 'T12:00:00').toLocaleDateString()}`,
             baseSalary: base,
@@ -372,7 +378,10 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
         }
 
         setResult({
+            sellerId: isManualName ? undefined : (selectedSeller || undefined),
             sellerName: currentName,
+            startDate,
+            endDate,
             paymentType: paymentType,
             period: `${new Date(startDate + 'T12:00:00').toLocaleDateString()} - ${new Date(endDate + 'T12:00:00').toLocaleDateString()}`,
             baseSalary: amount,
@@ -435,9 +444,9 @@ const PayrollView: React.FC<PayrollViewProps> = ({ companyId, sellers, sales, la
 
             const finalData = {
               ...result,
-              sellerId: isManualName ? undefined : (selectedSeller || undefined),
-              startDate,
-              endDate,
+              sellerId: result.sellerId,
+              startDate: result.startDate || startDate,
+              endDate: result.endDate || endDate,
               storeId: scope.storeId,
               companyId,
               totalToPay: finalTotal,

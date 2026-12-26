@@ -13,7 +13,7 @@ import CategorySalesChart from './CategorySalesChart';
 import { previousPeriod } from '../services/previousPeriod';
 import { useViewFilter } from '../services/viewFilters';
 import { analyticsScope, selectAnalyticsRows } from '../services/analyticsScope';
-import { isTenantAdministrator, resolveTenantRole } from '../services/tenantIdentity';
+import { isUserTenantAdministrator } from '../services/tenantIdentity';
 
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { Store, Product, Sale, Layaway, Seller, Role, View, Category, PaymentMethod, DailyNote, Incident, IncidentStatus, IncidentType, Payment, CartItem, Purchase, Expense } from '../types';
@@ -123,8 +123,8 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
 
 
   const isAdmin = useMemo(() => {
-    return isTenantAdministrator(resolveTenantRole(currentUser, roles, stores) || (stores.length === 0 ? roles.find(r => r.id === currentUser.roleId) : undefined));
-  }, [currentUser, roles, stores]);
+    return isUserTenantAdministrator(currentUser, roles, stores, companyId);
+  }, [currentUser, roles, stores, companyId]);
 
   useEffect(() => { if (props.initialSection) document.getElementById(props.initialSection)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [props.initialSection]);
   const metricMoney = (value:number)=>props.activityLoading ? '—' : formatCOP(value);
