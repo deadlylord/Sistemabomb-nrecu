@@ -46,7 +46,7 @@ const paymentModalBundle = await build({
   write: false,
   format: 'esm',
   platform: 'node',
-  external: ['react'],
+  external: ['react', 'react-dom'],
 });
 const paymentModalPath = join(tempDir, 'PaymentModal.mjs');
 await writeFile(paymentModalPath, paymentModalBundle.outputFiles[0].text);

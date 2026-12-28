@@ -32,7 +32,7 @@ test('verification hides zero totals per store, keeps negatives, blocks empty/lo
   const dir = await mkdtemp(fileURLToPath(new URL('./.verification-', import.meta.url)));
   try {
     const bundle = await build({
-      bundle: true, write: false, format: 'esm', platform: 'node', external: ['react'],
+      bundle: true, write: false, format: 'esm', platform: 'node', external: ['react', 'react-dom'],
       stdin: { contents: `export { InventoryVerificationModal } from './components/InventoryVerificationModal'; export { default as PaymentModal } from './components/PaymentModal';`, resolveDir: process.cwd() },
       plugins: [{ name: 'omit-detail-dialog', setup(builder) {
         builder.onResolve({ filter: /DetailedInventoryVerificationModal$/ }, () => ({ path: 'detail', namespace: 'stub' }));

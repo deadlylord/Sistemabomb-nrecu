@@ -63,7 +63,7 @@ test('actual creation and full payment leave zero stock unchanged; physical rece
 test('empty cart starts encargo selection; zero-stock card can only be selected in that mode', async () => {
   const dir=await mkdtemp(process.cwd()+'/tests/.preorder-');let renderer;
   try {
-    const result=await build({stdin:{contents:"export {default as Card} from './components/ProductCard';export {default as Cart} from './components/CartPanel';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',external:['react'],plugins:[{name:'payment-stub',setup(b){b.onResolve({filter:/^\.\/PaymentModal$/},args=>({path:args.path,namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function Stub(){return null}'}));}}]});
+    const result=await build({stdin:{contents:"export {default as Card} from './components/ProductCard';export {default as Cart} from './components/CartPanel';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',external:['react','react-dom'],plugins:[{name:'payment-stub',setup(b){b.onResolve({filter:/^\.\/PaymentModal$/},args=>({path:args.path,namespace:'stub'}));b.onLoad({filter:/.*/,namespace:'stub'},()=>({contents:'export default function Stub(){return null}'}));}}]});
     const path=dir+'/ui.mjs';await writeFile(path,result.outputFiles[0].text);const {Card,Cart}=await import(pathToFileURL(path).href);
     let starts=0,adds=0;
     await act(async()=>{renderer=create(React.createElement(Cart,{cartItems:[],sellers:[],customers:[],nextInvoiceNumber:1,onStartPreOrder:()=>starts++}));});

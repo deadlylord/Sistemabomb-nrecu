@@ -1,5 +1,6 @@
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { CartItem, PaymentMethod, Seller, Customer, Payment, Store, GiftVoucher } from '../types';
 import { TrashIcon, PlusIcon, MinusIcon, PauseIcon, TagIcon, TruckIcon } from './Icons';
 import PaymentModal from './PaymentModal';
@@ -377,9 +378,10 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
         discountAmount={discountAmount}
       />
 
-      {isLayawayModalOpen && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-900/80 dark:backdrop-blur-xl dark:border dark:border-slate-700 rounded-lg shadow-xl p-6 w-full max-w-sm max-h-[90dvh] overflow-y-auto">
+      {isLayawayModalOpen && (() => {
+        const layawayModal = (
+        <div className="fixed inset-0 bg-black/60 z-[20000] flex items-center justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <div className="bg-white dark:bg-slate-900/80 dark:backdrop-blur-xl dark:border dark:border-slate-700 rounded-lg shadow-xl p-6 w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto">
                 <h3 className="text-xl font-bold text-accent mb-4">
                   {isPreOrder ? 'Crear Abono por traer' : 'Crear Abono'}
                 </h3>
@@ -512,7 +514,9 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
                 </div>
             </div>
         </div>
-      )}
+        );
+        return typeof document === 'undefined' ? layawayModal : createPortal(layawayModal, document.body);
+      })()}
     </>
   );
 };

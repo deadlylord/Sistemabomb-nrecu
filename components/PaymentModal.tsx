@@ -1,5 +1,6 @@
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { PaymentMethod, Seller, Customer, Payment, Store, GiftVoucher } from '../types';
 import { formatCOP, toTitleCase } from '../constants';
 import { TrashIcon } from './Icons';
@@ -253,17 +254,17 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
   
   if (!isOpen) return null;
 
-  return (
+  const modal = (
     <div 
-      className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 bg-black/60 z-[20000] flex items-center justify-center p-2 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       onClick={handleOverlayClick}
     >
       <div 
-        className="bg-white dark:bg-secondary rounded-2xl shadow-2xl p-4 w-full max-w-3xl max-h-[95vh] flex flex-col border border-slate-100 dark:border-slate-800"
+        className="bg-white dark:bg-secondary rounded-2xl shadow-2xl p-4 w-full max-w-3xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[92dvh] flex flex-col border border-slate-100 dark:border-slate-800"
       >
         <fieldset disabled={isSaving} className="contents">
         {/* Header Compacto */}
-        <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+        <div className="shrink-0 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
           <div>
             <h2 className="text-lg font-black tracking-tight text-accent uppercase">Procesar Pago</h2>
             <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Punto de Venta</p>
@@ -480,11 +481,11 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
         )}
 
         {/* Footer Compacto */}
-        <div className="flex justify-end items-center gap-2 border-t border-slate-100 dark:border-slate-800/80 pt-2.5">
+        <div className="shrink-0 flex flex-wrap justify-end items-center gap-2 border-t border-slate-100 dark:border-slate-800/80 pt-2.5">
           <button 
             type="button" 
             onClick={close}
-            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-black text-xs uppercase tracking-wider rounded-xl transition-all active:scale-95 cursor-pointer"
+            className="px-3 sm:px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-black text-xs uppercase tracking-wider rounded-xl transition-all active:scale-95 cursor-pointer"
           >
             Cancelar
           </button>
@@ -492,7 +493,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
           <button 
             type="button" 
             onClick={handleHold} 
-            className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer"
+            className="px-3 sm:px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-sm hover:shadow active:scale-95 cursor-pointer"
           >
             Poner en Espera
           </button>
@@ -502,7 +503,7 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
             onClick={handleFinalize} 
             disabled={isSaving || !isFullyPaid || !selectedSeller}
             aria-busy={isSaving}
-            className="px-5 py-2 bg-accent hover:bg-accent-hover disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:text-slate-400 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 disabled:scale-100 disabled:cursor-not-allowed cursor-pointer"
+            className="px-4 sm:px-5 py-2 bg-accent hover:bg-accent-hover disabled:bg-slate-100 dark:disabled:bg-slate-800/80 disabled:text-slate-400 text-white font-black text-xs uppercase tracking-wider rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 disabled:scale-100 disabled:cursor-not-allowed cursor-pointer"
           >
             {isSaving ? 'Guardando venta…' : 'Finalizar Venta'}
           </button>
@@ -511,6 +512,8 @@ const PaymentModal: React.FC<PaymentModalProps> = ({ isOpen, onClose, total, sel
       </div>
     </div>
   );
+
+  return typeof document === 'undefined' ? modal : createPortal(modal, document.body);
 };
 
 export default PaymentModal;

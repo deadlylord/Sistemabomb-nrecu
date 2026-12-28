@@ -11,7 +11,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test('seller can remove and restore surcharge per payment; totals and finalized receipt data stay consistent',async()=>{
  const dir=await mkdtemp(fileURLToPath(new URL('./.payment-',import.meta.url)));let renderer;
  try{
-  const result=await build({bundle:true,write:false,format:'esm',platform:'node',external:['react'],stdin:{contents:"export {default as PaymentModal} from './components/PaymentModal';export {PaymentMethod} from './types';",resolveDir:process.cwd()}});
+  const result=await build({bundle:true,write:false,format:'esm',platform:'node',external:['react','react-dom'],stdin:{contents:"export {default as PaymentModal} from './components/PaymentModal';export {PaymentMethod} from './types';",resolveDir:process.cwd()}});
   const path=join(dir,'view.mjs');await writeFile(path,result.outputFiles[0].text);
   const {PaymentModal,PaymentMethod}=await import(pathToFileURL(path).href);
   const sales=[];const store={id:'m1',paymentSurcharges:{[PaymentMethod.QR]:0.03,[PaymentMethod.Nequi]:0.05}};

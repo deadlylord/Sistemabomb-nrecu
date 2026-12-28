@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import{mkdt
 globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 test('payment waits for confirmation, blocks double click and closing, retains values after failure and reuses checkout ID',async()=>{
  const dir=await mkdtemp(join(process.cwd(),'tests/.sale-payment-'));let r;
- try{const b=await build({stdin:{contents:"export {default as PaymentModal} from './components/PaymentModal';export {PaymentMethod} from './types';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',external:['react']});const path=join(dir,'view.mjs');await writeFile(path,b.outputFiles[0].text);const{PaymentModal,PaymentMethod}=await import(pathToFileURL(path).href);
+ try{const b=await build({stdin:{contents:"export {default as PaymentModal} from './components/PaymentModal';export {PaymentMethod} from './types';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',external:['react','react-dom']});const path=join(dir,'view.mjs');await writeFile(path,b.outputFiles[0].text);const{PaymentModal,PaymentMethod}=await import(pathToFileURL(path).href);
   const calls=[];let resolve,reject,closed=0;
   const props={isOpen:true,total:100,sellers:[{id:'u',name:'Seller'}],customers:[],onProcessSale:input=>{calls.push(input);return new Promise((yes,no)=>{resolve=yes;reject=no})},onClose:()=>closed++,onHoldSale:()=>{},saleDate:new Date('2026-10-30T12:00:00Z'),initialCustomerInfo:null,currentStore:{id:'a1'},giftVouchers:[]};
   await act(async()=>{r=create(React.createElement(PaymentModal,props))});const button=label=>r.root.findAllByType('button').find(b=>b.children.includes(label));
