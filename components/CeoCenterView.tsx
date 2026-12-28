@@ -237,8 +237,8 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
     });
 
     const previousSalesAmount = previousSales.reduce((sum, s) => sum + s.totalAmount, 0);
-    const previousUnits = previousSales.reduce((sum, s) => sum + s.items.reduce((n, item) => n + (item.quantity || 0), 0), 0);
-    const currentUnits = filteredSales.reduce((sum, s) => sum + s.items.reduce((n, item) => n + (item.quantity || 0), 0), 0);
+    const previousUnits = previousSales.reduce((sum, s) => sum + s.items.filter(item => item && !String(item.id || '').startsWith('voucher-')).reduce((n, item) => n + (item.quantity || 0), 0), 0);
+    const currentUnits = filteredSales.reduce((sum, s) => sum + s.items.filter(item => item && !String(item.id || '').startsWith('voucher-')).reduce((n, item) => n + (item.quantity || 0), 0), 0);
     const currentTickets = filteredSales.length;
     const previousTickets = previousSales.length;
     const currentAverageTicket = currentTickets > 0 ? totalSalesAmount / currentTickets : 0;
@@ -276,8 +276,8 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
       const previous = sales.filter(s => targetStoreIds.includes(s.storeId) && s.seller === seller.name && new Date(s.createdAt) >= previousStart && new Date(s.createdAt) < previousEnd);
       const salesAmount = current.reduce((sum, s) => sum + s.totalAmount, 0);
       const previousAmount = previous.reduce((sum, s) => sum + s.totalAmount, 0);
-      const units = current.reduce((sum, s) => sum + s.items.reduce((n, i) => n + (i.quantity || 0), 0), 0);
-      const previousUnits = previous.reduce((sum, s) => sum + s.items.reduce((n, i) => n + (i.quantity || 0), 0), 0);
+      const units = current.reduce((sum, s) => sum + s.items.filter(i => i && !String(i.id || '').startsWith('voucher-')).reduce((n, i) => n + (i.quantity || 0), 0), 0);
+      const previousUnits = previous.reduce((sum, s) => sum + s.items.filter(i => i && !String(i.id || '').startsWith('voucher-')).reduce((n, i) => n + (i.quantity || 0), 0), 0);
       const tickets = current.length;
       const averageTicket = tickets ? salesAmount / tickets : 0;
       const changePct = previousAmount > 0 ? ((salesAmount - previousAmount) / previousAmount) * 100 : null;
@@ -500,6 +500,7 @@ export const CeoCenterView: React.FC<CeoCenterViewProps> = ({
       if (!store || store.name.toLowerCase().includes('training')) return;
 
       sale.items.forEach(item => {
+        if (!item || String(item.id || '').startsWith('voucher-')) return;
         const origProd = inventory.find(p => p.id === item.id);
         const itemSku = (origProd?.sku || item.sku || '').trim();
         const itemName = (origProd?.name || item.name || '').trim();

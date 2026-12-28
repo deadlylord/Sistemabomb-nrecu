@@ -35,6 +35,7 @@ export function payrollDayUnits(transactions: (Sale | Layaway)[], scope: Payroll
         (transaction as Sale).layawayId || ['cancelled', 'pre-order'].includes((transaction as Layaway).status)) return units;
     const items = (Array.isArray(transaction.items) ? transaction.items : Object.values(transaction.items || {})) as CartItem[];
     return units + items.reduce((sum, item) => {
+      if (!item || String(item.id || '').startsWith('voucher-')) return sum;
       const quantity = Number(item?.quantity);
       return sum + (Number(item?.price) > 0 && Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
     }, 0);

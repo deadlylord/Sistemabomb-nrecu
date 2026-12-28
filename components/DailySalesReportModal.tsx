@@ -144,7 +144,7 @@ const DailySalesReportModal: React.FC<DailySalesReportModalProps> = ({ isOpen, o
     [...directSalesForUnits, ...allTodaysNewLayaways].forEach(transaction => {
         const sellerReport = reportBySeller[transaction.seller];
         if (sellerReport) {
-            const saleItems = (transaction.items || []).filter(item => item && (item.price || 0) > 0);
+            const saleItems = (transaction.items || []).filter(item => item && !String(item.id || '').startsWith('voucher-') && (item.price || 0) > 0);
             sellerReport.totalUnitsSold += saleItems.reduce((sum, item) => sum + item.quantity, 0);
         }
     });

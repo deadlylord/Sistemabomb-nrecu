@@ -318,7 +318,7 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
                     const saleDate = new Date(sale.createdAt);
                     const items = (sale.items || []) as CartItem[];
                     items.forEach(item => { 
-                        if(!item) return; 
+                        if(!item || String(item.id || '').startsWith('voucher-')) return; 
                         totalUnitsSold += (item.quantity || 0);
                         if (saleDate <= firstQuincenaEnd) biweeklyUnits.q1 += (item.quantity || 0);
                         else biweeklyUnits.q2 += (item.quantity || 0);
@@ -469,9 +469,10 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
         transactionsForUnits.forEach(t => {
             const items = (Array.isArray(t.items) ? t.items : Object.values(t.items || {})) as CartItem[];
             
+            const productItems = items.filter(item => item && !String(item.id || '').startsWith('voucher-'));
             // Exclude gift products (price 0) from sales units
-            const saleItems = items.filter(item => item && (item.price || 0) > 0);
-            const giftItems = items.filter(item => item && (item.price || 0) === 0);
+            const saleItems = productItems.filter(item => (item.price || 0) > 0);
+            const giftItems = productItems.filter(item => (item.price || 0) === 0);
             
             const tUnits = saleItems.reduce((sum, item) => sum + (item?.quantity || 0), 0);
             const tGifts = giftItems.reduce((sum, item) => sum + (item?.quantity || 0), 0);
@@ -797,7 +798,7 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
     allTransactions.forEach(transaction => { 
         const itemsArray = (Array.isArray(transaction.items) ? transaction.items : Object.values(transaction.items || {})) as CartItem[];
         itemsArray.forEach((item: CartItem) => { 
-            if (!item) return; 
+            if (!item || String(item.id || '').startsWith('voucher-')) return; 
             const categoryId = item.categoryId; 
             if (!categoryData[categoryId]) {
                 categoryData[categoryId] = { totalSales: 0, totalUnits: 0, products: {} }; 
@@ -823,14 +824,14 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
 
     const topProductsReport = useMemo(() => {
         const allTransactions = [...sales.filter(s => isWithinRange(s.createdAt)), ...layaways.filter(l => isWithinRange(l.createdAt))];
-        const productData: { [key: string]: { totalUnits: number; totalSales: number } } = {};
+        const productData: { [key: string]: { totalUnits: number; totalSales: number; fallbackName: string } } = {};
         allTransactions.forEach(transaction => { 
             const itemsArray = (Array.isArray(transaction.items) ? transaction.items : Object.values(transaction.items || {})) as CartItem[];
             itemsArray.forEach((item: CartItem) => { 
-                if (!item) return; 
+                if (!item || String(item.id || '').startsWith('voucher-')) return; 
                 const productId = item.id; 
                 if (!productData[productId]) {
-                    productData[productId] = { totalUnits: 0, totalSales: 0 }; 
+                    productData[productId] = { totalUnits: 0, totalSales: 0, fallbackName: item.name || '' }; 
                 }
                 const price = Number(item.price) || 0;
                 const quantity = Number(item.quantity) || 0;
@@ -838,7 +839,7 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
                 productData[productId].totalSales += price * quantity; 
             }); 
         });
-        return Object.entries(productData).map(([productId, data]) => ({ productId, productName: inventory.find(p => p.id === productId)?.name || 'Producto Desconocido', ...data })).sort((a, b) => b.totalUnits - a.totalUnits).slice(0, 10);
+        return Object.entries(productData).map(([productId, data]) => ({ productId, productName: inventory.find(p => p.id === productId)?.name || data.fallbackName || 'Producto Desconocido', totalUnits: data.totalUnits, totalSales: data.totalSales })).sort((a, b) => b.totalUnits - a.totalUnits).slice(0, 10);
     }, [sales, layaways, inventory, isWithinRange]);
     
     const forecastAnalysis = useMemo(() => {
@@ -866,7 +867,7 @@ const DashboardView: React.FC<DashboardViewProps> = (props) => {
             const createdAt = new Date(sale.createdAt);
             if (createdAt >= startOfMonth && createdAt <= endOfMonth) {
                 const items = (Array.isArray(sale.items) ? sale.items : Object.values(sale.items || {})) as CartItem[];
-                const units = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
+                const units = items.filter(item => item && !String(item.id || '').startsWith('voucher-')).reduce((sum, item) => sum + (item.quantity || 0), 0);
                 currentUnitsSold += units;
                 if (createdAt <= firstQuincenaEnd) q1Units += units;
                 else q2Units += units;

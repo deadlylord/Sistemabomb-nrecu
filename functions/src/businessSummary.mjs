@@ -84,12 +84,17 @@ export function businessContribution(kind, data) {
       return { days, inventoryValue, inventoryUnits, invoiceDays: [] };
     const items = list(data.items).filter(Boolean),
       payments = list(data.payments).filter(Boolean);
+    const productItems = items.filter(
+      (item) => !String(item.id || "").startsWith("voucher-"),
+    );
     const paidItems = items.filter((item) => n(item.price) > 0);
     if (sale || !["cancelled", "pre-order"].includes(data.status)) {
       const creation = day(data.createdAt);
-      const units = paidItems.reduce((sum, item) => sum + n(item.quantity), 0);
+      const units = productItems
+        .filter((item) => n(item.price) > 0)
+        .reduce((sum, item) => sum + n(item.quantity), 0);
       creation.units += units;
-      creation.gifts += items
+      creation.gifts += productItems
         .filter((item) => n(item.price) === 0)
         .reduce((sum, item) => sum + n(item.quantity), 0);
       add(creation.sellers, key(data.seller), units);

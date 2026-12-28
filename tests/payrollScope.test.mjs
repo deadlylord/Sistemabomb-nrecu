@@ -10,7 +10,7 @@ import { inPayrollScope, payrollDate, payrollLogins, payrollDayUnits } from '../
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const scope = { storeId: 'metro', companyId: 'bombon' };
 const transaction = (id, time, quantity, extras = {}) => ({ id, storeId: 'metro', companyId: 'bombon', seller: 'Carlos', createdAt: `2026-09-30T${time}:00-05:00`, items: [{ price: 10000, quantity }], ...extras });
-const sales = [transaction('morning', '11:00', 2), transaction('afternoon', '18:00', 5), transaction('foreign-store', '11:00', 300, { storeId: 'divino' }), transaction('foreign-company', '11:00', 400, { companyId: 'mayla' }), transaction('other-seller', '11:00', 500, { seller: 'Paula' }), transaction('settled-layaway', '11:00', 30, { layawayId: 'layaway' }), transaction('gift', '11:00', 1, { items: [{ price: 0, quantity: 100 }] })];
+const sales = [transaction('morning', '11:00', 2), transaction('afternoon', '18:00', 5), transaction('foreign-store', '11:00', 300, { storeId: 'divino' }), transaction('foreign-company', '11:00', 400, { companyId: 'mayla' }), transaction('other-seller', '11:00', 500, { seller: 'Paula' }), transaction('settled-layaway', '11:00', 30, { layawayId: 'layaway' }), transaction('gift', '11:00', 1, { items: [{ price: 0, quantity: 100 }] }), transaction('voucher-sale', '11:00', 1, { items: [{ id: 'voucher-BN-111111', price: 50000, quantity: 1 }] })];
 
 test('payroll scope isolates company and store, preserves legacy records by store and uses Colombia dates', () => {
   assert.equal(inPayrollScope({ storeId: 'metro' }, scope), true);

@@ -91,3 +91,21 @@ test('monthly chart shows 12 complete months of the chosen year, ignoring period
   assert.equal(points.reduce((sum,point)=>sum+point.total,0),90000);
   assert.equal(buildIncomeChart(detailedReportData.allPayments,'daily')[0].total,60000);
 });
+
+test('voucher sale counts cash revenue without units; redeeming a garment counts 1 seller unit without double revenue', () => {
+  const input = {
+    ...scope(),
+    layaways: [],
+    sales: [
+      { id: 'v1', storeId: 'store', seller: 'Ana', createdAt: day, totalAmount: 50000, items: [{ id: 'voucher-BN-999999', name: 'Bono BN-999999', price: 50000, quantity: 1 }], payments: [{ date: day, amount: 50000, method: 'Efectivo', seller: 'Ana' }] },
+      { id: 's2', storeId: 'store', seller: 'Ana', createdAt: day, totalAmount: 50000, items: [{ id: 'p-shirt', name: 'Camisa', price: 50000, quantity: 1 }], payments: [{ date: day, amount: 50000, method: 'Bono de Regalo', seller: 'Ana' }] },
+    ],
+  };
+  const dash = metrics(input);
+  assert.equal(dash.totalUnitsSold, 1);
+  assert.equal(dash.unitsBySeller.find(s => s.sellerName === 'Ana')?.units, 1);
+  assert.equal(dash.salesCollected, 50000);
+  const sellerDaily = daily(input).activeSellers.find(s => s.sellerName === 'Ana');
+  assert.equal(sellerDaily?.totalUnitsSold, 1);
+});
+

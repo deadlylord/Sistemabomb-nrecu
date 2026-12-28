@@ -824,7 +824,7 @@ const PosView: React.FC<PosViewProps> = (props) => {
                             <span className="lg:hidden">{preOrderSelection ? 'Por traer · admite stock 0' : 'Venta'}</span>
                             <span className="hidden lg:inline">{preOrderSelection ? 'Por traer: selecciona prendas, incluso con stock 0.' : 'Selecciona prendas para la venta.'}</span>
                         </p>
-                        <button type="button" onClick={startPreOrderSelection} aria-pressed={preOrderSelection} className="shrink-0 flex items-center gap-1 lg:gap-2 rounded-lg bg-yellow-500 px-2 lg:px-3 min-h-9 lg:min-h-0 lg:py-2 text-xs lg:text-sm font-bold text-white hover:bg-yellow-600">
+                        <button type="button" onClick={startPreOrderSelection} aria-pressed={preOrderSelection} className="lg:hidden shrink-0 flex items-center gap-1 rounded-lg bg-yellow-500 px-2 min-h-9 text-xs font-bold text-white hover:bg-yellow-600">
                             <TruckIcon className="w-4 h-4" /> Abono por traer
                         </button>
                         {preOrderSelection && <button type="button" onClick={() => setPreOrderSelection(false)} className="min-h-9 lg:min-h-0 px-1 lg:px-0 text-xs lg:text-sm text-accent underline shrink-0">Volver a venta</button>}

@@ -115,7 +115,23 @@ test("voucher, cancelled layaway, completed layaway sale, preorders, fees and op
     }),
   );
   assert.equal(voucher.days["2026-10-01"].income, 0);
+  assert.equal(voucher.days["2026-10-01"].units, 1);
+  assert.equal(voucher.days["2026-10-01"].sellers["k_Ana"], 1);
   assert.equal(voucher.days["2026-10-01"].methods["k_Bono%20de%20Regalo"], 100);
+  const voucherSale = businessContribution("sales", {
+    companyId: "bombon",
+    storeId: "metro",
+    createdAt: "2026-10-01T12:00:00-05:00",
+    seller: "Ana",
+    totalAmount: 50000,
+    items: [{ id: "voucher-BN-123456", name: "Bono de Regalo BN-123456", price: 50000, quantity: 1 }],
+    payments: [{ amount: 50000, method: "Efectivo", date: "2026-10-01T12:00:00-05:00" }],
+  });
+  assert.equal(voucherSale.days["2026-10-01"].income, 50000);
+  assert.equal(voucherSale.days["2026-10-01"].salesCollected, 50000);
+  assert.equal(voucherSale.days["2026-10-01"].units, 0);
+  assert.equal(voucherSale.days["2026-10-01"].gifts, 0);
+  assert.equal(voucherSale.days["2026-10-01"].sellers["k_Ana"], undefined);
   const spend = businessContribution("expenses", {
     category: "Arriendo",
     amount: 50,

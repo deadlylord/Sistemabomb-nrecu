@@ -6,10 +6,10 @@ export function originalActivityFigures(layaways,incidents,start,end){
  const inside=v=>{const day=browserChartDay(v);return day&&day>=start&&day<=end;};
  const out={units:0,gifts:0,collected:0,cogs:0,profit:0,direct:0,cash:0,methods:{},sellers:{},categories:{},products:{},invoices:[]};const invoices=new Set();
  const add=(field,key,v)=>{out[field][key]=(out[field][key]||0)+v;};
- for(const l of layaways){const items=list(l.items).filter(Boolean),paid=items.filter(i=>n(i.price)>0);
+ for(const l of layaways){const items=list(l.items).filter(Boolean),productItems=items.filter(i=>!String(i.id||'').startsWith('voucher-')),paid=items.filter(i=>n(i.price)>0);
   if(inside(l.createdAt)){
-   for(const i of items){add('categories',i.categoryId,n(i.price)*n(i.quantity));add('products',i.id,n(i.quantity));}
-   if(!['cancelled','pre-order'].includes(l.status)){const units=paid.reduce((s,i)=>s+n(i.quantity),0);out.units+=units;out.gifts+=items.filter(i=>!n(i.price)).reduce((s,i)=>s+n(i.quantity),0);add('sellers',l.seller,units);}
+   for(const i of productItems){add('categories',i.categoryId,n(i.price)*n(i.quantity));add('products',i.id,n(i.quantity));}
+   if(!['cancelled','pre-order'].includes(l.status)){const units=productItems.filter(i=>n(i.price)>0).reduce((s,i)=>s+n(i.quantity),0);out.units+=units;out.gifts+=productItems.filter(i=>!n(i.price)).reduce((s,i)=>s+n(i.quantity),0);add('sellers',l.seller,units);}
   }
   const cost=paid.reduce((s,i)=>s+n(i.cost)*n(i.quantity),0),profit=paid.reduce((s,i)=>s+(n(i.price)-n(i.cost))*n(i.quantity),0)-n(l.discountAmount);
   for(const p of list(l.payments).filter(Boolean))if(inside(p.date)){

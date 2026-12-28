@@ -185,7 +185,7 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
                 workedDates.add(dateStr);
                 
                 // Units
-                const units = s.items.reduce((acc, item) => acc + (item.quantity || 0), 0);
+                const units = s.items.filter(item => item && !String(item.id || '').startsWith('voucher-')).reduce((acc, item) => acc + (item.quantity || 0), 0);
                 salesMap.set(dateStr, (salesMap.get(dateStr) || 0) + units);
                 
                 // High Value Bonus
@@ -203,7 +203,7 @@ const ChristmasCommissionsView: React.FC<ChristmasCommissionsViewProps> = ({
                 workedDates.add(dateStr);
                 
                 // Units
-                const units = l.items.reduce((acc, item) => acc + (item.quantity || 0), 0);
+                const units = l.items.filter(item => item && !String(item.id || '').startsWith('voucher-')).reduce((acc, item) => acc + (item.quantity || 0), 0);
                 salesMap.set(dateStr, (salesMap.get(dateStr) || 0) + units);
                 
                 // High Value Bonus (Based on payments made so far or committed if logic requires, here we used paidAmount in payments for accuracy)

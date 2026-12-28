@@ -180,7 +180,9 @@ const CartPanel: React.FC<CartPanelProps> = ({ cartItems, preOrderSelection, onS
         {cartItems.length === 0 ? (
           <div className="text-center py-6 space-y-3">
             <p className="text-slate-500 dark:text-slate-400">{preOrderSelection ? 'Selecciona las prendas del abono por traer en el catálogo.' : 'Tu carrito está vacío.'}</p>
-            <button type="button" onClick={onStartPreOrder} className="w-full bg-yellow-500 text-white font-bold py-2 px-3 rounded-lg hover:bg-yellow-600">Abono por traer: seleccionar prendas</button>
+            {!preOrderSelection && (
+              <button type="button" onClick={onStartPreOrder} className="w-full bg-yellow-500 text-white font-bold py-2 px-3 rounded-lg hover:bg-yellow-600">Abono por traer: seleccionar prendas</button>
+            )}
           </div>
         ) : (
           <>

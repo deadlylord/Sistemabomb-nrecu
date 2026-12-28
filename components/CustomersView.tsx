@@ -169,7 +169,8 @@ const CustomersView: React.FC<CustomersViewProps> = ({ companyId, storeId, sales
         const totalPurchases = allTransactions.length;
 
         const totalUnits = allTransactions
-            .flatMap(t => t.items)
+            .flatMap(t => (Array.isArray(t.items) ? t.items : Object.values(t.items || {})) as any[])
+            .filter(item => item && !String(item.id || '').startsWith('voucher-'))
             .reduce((sum, item) => sum + (item?.quantity || 0), 0);
             
         if (allTransactions.length === 0) {
